@@ -741,7 +741,8 @@ function listing(key) {
     ${key === "movements" ? `<div class="actions production-actions">
       ${button("Carica Profumo","produce","perfume-load","plus")}
       ${button("Scarica Profumo","unload","perfume-unload","minus")}</div>` : ""}
-    <div class="actions">${key === "perfumes" ? button("Scarica profumo","unload","perfume-unload")
+    <div class="actions">${key === "perfumes" ? button("Visual. Tabella Equivalenze","view-equivalences","recipe-button")
+      + button("Scarica profumo","unload","perfume-unload")
       + button("Carica profumo","produce","perfume-load") : ""}
     ${key === "articles" ? button("VALORE MAGAZZINO","stock-value","perfume-load") : ""}
     ${button("STAMPA","print-page","recipe-button")}
@@ -1594,6 +1595,13 @@ document.addEventListener("click", async event => {
   if (!control) return;
   const [action,id] = control.dataset.action.split(":");
   if (action === "print-page" || action === "print-dialog") printReport(action === "print-dialog");
+  else if (action === "view-equivalences") {
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Tabella Equivalenze</h2>
+      <button type="button" class="icon-button" data-action="close" aria-label="Chiudi">${icon("close")}</button></div>
+      <div class="dialog-content">${table("equivalents",state.equivalents ?? [])}</div>
+      <div class="dialog-actions">${button("STAMPA","print-dialog","recipe-button")}${button("Chiudi","close")}</div>`;
+    dialog.showModal();
+  }
   else if (action === "supplier-totals") openSupplierTotals(Number(id));
   else if (action === "zoom-perfume-photo") zoomPerfumePhoto(Number(id));
   else if (action === "perfume-photo") openPerfumePhoto(Number(id));
