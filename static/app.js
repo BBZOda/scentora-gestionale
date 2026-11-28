@@ -923,6 +923,7 @@ function table(key, items, movementActions = key === "movements" && section() ==
     ? button(`Profumo Scentora ${articlePerfumeOrder === "descending" ? "Z–A ↓" : "A–Z ↑"}`,"sort-article-perfume","recipe-button")
     : key === "articles" && label === "Fornitore"
     ? '<button type="button" class="button inline text-link" data-action="supplier-totals" title="Totali acquisti per fornitore">Fornitore</button>'
+    : key === "perfumes" && label === "Profumo" ? '<span style="font-size:1rem;white-space:nowrap">Profumo SCENTORA</span>'
     : key === "perfumes" && label === "Unità" ? '<span class="perfume-unit-offset">Unità</span>'
     : key === "documents" && label === "Totale documento" ? 'Totale documento<br><span>Imponibile</span>' : key === "purchases" && label.endsWith(" Imponibile") ? label.replace(" Imponibile", "<br>Imponibile") : label}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
