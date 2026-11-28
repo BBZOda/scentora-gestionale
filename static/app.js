@@ -444,6 +444,12 @@ function capacityStep(current, divisor) {
   return capacityStep(divisor,current % divisor);
 }
 
+
+const cardFields = [["display_name","Nome nella scheda"],["tagline","Frase di presentazione"],["concentration","Concentrazione"],["gender","Destinatari"],["size","Formato"],["top","Note di testa"],["heart","Note di cuore"],["base","Note di fondo"],["character","Carattere"],["reference","Fragranza di riferimento"]];
+function perfumeCardData(id){const row=(state.perfume_cards||[]).find(c=>c.perfume_id===id);return row?JSON.parse(row.contents):{}}
+function viewPerfumeCard(id){const item=state.perfumes.find(p=>p.id===id);if(!item)return;const c=perfumeCardData(id);dialog.innerHTML=`<div class="dialog-heading"><h2 id="dialog-title">Scheda Profumo</h2>${button("Chiudi","close")}</div><div class="dialog-content"><article class="fragrance-card"><div class="fragrance-picture">${item.has_photo?perfumePhoto(item):'<div class="fragrance-monogram">S</div>'}</div><div class="fragrance-copy"><p class="fragrance-brand">SCENTORA</p><h2>${escape(c.display_name||item.name)}</h2><p class="fragrance-tagline">${escape(c.tagline)}</p><p class="fragrance-specs">${[c.concentration,c.gender,c.size].filter(Boolean).map(escape).join(' · ')}</p><p>${escape(c.description)}</p><dl>${[["Testa",c.top],["Cuore",c.heart],["Fondo",c.base]].map(([label,value])=>value?`<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`:'').join('')}</dl><p class="fragrance-character">${escape(c.character)}</p>${c.reference?`<p class="fragrance-reference">Fragranza di riferimento<br><strong>${escape(c.reference)}</strong></p>`:''}${Object.keys(c).length?'':'<p>Inserisci i contenuti della scheda per completare questa anteprima.</p>'}</div></article></div><div class="dialog-actions">${button("Torna al prodotto",`perfume:${id}`,"secondary")}${button("Inserisci / Modifica",`edit-perfume-card:${id}`,"secondary")}${button("STAMPA","print-dialog","recipe-button")}</div>`;if(!dialog.open)dialog.showModal()}
+function fillCardExample(){const example={display_name:"After Hours",tagline:"Il calore del cognac, la dolcezza delle spezie.",concentration:"Eau de Parfum",gender:"Unisex",size:"50 ml",description:"Una fragranza calda e avvolgente: il carattere del cognac incontra un cuore speziato e un fondo morbido e goloso.",top:"Cognac",heart:"Cannella, fava tonka, quercia",base:"Pralina, vaniglia, sandalo",character:"Caldo · Speziato · Goloso · Avvolgente",reference:"Angels’ Share — By Kilian"};for(const [key,value] of Object.entries(example))dialog.querySelector(`[name="${key}"]`).value=value}
+
 function perfumePhoto(item) {
   return item.has_photo
     ? `<img src="/api/perfumes/${item.id}/photo${item.photo_revision ? "?v=" + item.photo_revision : ""}" alt="${escape(item.name)}">`
@@ -994,7 +1000,7 @@ function modal(action,id,keepEquivalences = false) {
     "vat-code":state.vat_codes, "delete-vat-code":state.vat_codes,
     equipment:state.equipment, "delete-equipment":state.equipment,
     article:state.articles, stock:state.articles, perfume:state.perfumes,
-    produce:state.perfumes, user:state.users, customer:state.customers, supplier:state.suppliers,
+    "perfume-card":state.perfumes, produce:state.perfumes, user:state.users, customer:state.customers, supplier:state.suppliers,
   }[action] || []).find(record => record.id === id) : undefined;
   let title, fields, label = "Salva";
   switch (action) {
@@ -1025,6 +1031,16 @@ function modal(action,id,keepEquivalences = false) {
         <div class="form-grid">${select("Movimento","direction",'<option value="in">Carico</option><option value="out">Scarico</option>')}
         ${numericInput("Quantità","amount")}</div>`;
       break;
+    case "perfume-card": {
+      if (!item) return;
+      title = "Scheda Profumo · " + item.name;
+      const card = perfumeCardData(id);
+      fields = `<p>Compila la scheda descrittiva. La foto è quella già associata al profumo.</p>
+        ${button("Carica esempio After Hours",`card-example:${id}`,"secondary")}
+        <div class="form-grid">${cardFields.map(([key,label]) => input(label,key,card[key] || "",'maxlength="2000"')).join("")}</div>
+        <label>Descrizione<textarea name="description" rows="4" maxlength="2000">${escape(card.description)}</textarea></label>`;
+      break;
+    }
     case "perfume":
       if (!state.articles.length) return notify("Crea prima un articolo di base.");
       title = item ? "Modifica profumo" : "Nuovo profumo";
@@ -1037,7 +1053,7 @@ function modal(action,id,keepEquivalences = false) {
           <output id="recipe-cost" aria-labelledby="recipe-cost-label"></output></div>
           <div class="recipe-cost"><span id="sale-margin-label">Margine</span>
             <output id="sale-margin" aria-labelledby="sale-margin-label"></output></div></div></div>
-        ${item ? photoControls(item) : ""}
+        ${item ? photoControls(item) + `<div class="card-tools">${button("Scheda Profumo",`view-perfume-card:${id}`,"recipe-button")}${button("Inserisci / Modifica Scheda",`edit-perfume-card:${id}`,"secondary")}</div>` : ""}
         <fieldset><legend>Distinta base</legend><div id="recipe-lines">${(item ? recipe(id) : [{}]).map(recipeLine).join("")}</div>
         ${button("Aggiungi articolo","add-line","secondary","plus")}</fieldset>`;
       break;
@@ -1561,6 +1577,7 @@ document.addEventListener("submit", async event => {
     await request(data.kind ? "contact" : action, data);
     if (dialog.open) dialog.close();
     await refresh();
+    if(action === "perfume-card") viewPerfumeCard(data.id);
     const messages = {
       produce: "Carico registrato e magazzino aggiornato.",
       unload: "Scarico registrato e giacenza aggiornata.",
@@ -1603,6 +1620,9 @@ document.addEventListener("click", async event => {
     dialog.showModal();
   }
   else if (action === "supplier-totals") openSupplierTotals(Number(id));
+  else if (action === "view-perfume-card") viewPerfumeCard(Number(id));
+  else if (action === "edit-perfume-card") modal("perfume-card",Number(id));
+  else if (action === "card-example") fillCardExample();
   else if (action === "zoom-perfume-photo") zoomPerfumePhoto(Number(id));
   else if (action === "perfume-photo") openPerfumePhoto(Number(id));
   else if (action === "remove-perfume-photo") {

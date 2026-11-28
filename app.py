@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -247,6 +247,8 @@ def migrate_schema(db):
         db.execute("CREATE UNIQUE INDEX vat_codes_active_rate ON vat_codes(rate) WHERE archived=0")
         db.execute("INSERT INTO vat_codes(rate) VALUES (2200),(0)")
         db.execute("INSERT INTO vat_codes(rate) SELECT vat_rate FROM articles UNION SELECT vat_rate FROM equipment EXCEPT SELECT rate FROM vat_codes")
+    if version < 23:
+        db.execute("CREATE TABLE perfume_cards (perfume_id INTEGER PRIMARY KEY REFERENCES perfumes(id), contents TEXT NOT NULL)")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -379,6 +381,7 @@ def state(db, user):
         "equivalents": EQUIVALENCES,
         "vat_codes": rows(db, "SELECT id,rate,printf('%g%%',rate/100.0) AS name FROM vat_codes WHERE archived=0 ORDER BY rate DESC"),
         "units": rows(db, "SELECT * FROM units ORDER BY name COLLATE NOCASE"),
+        "perfume_cards": rows(db, "SELECT perfume_id,contents FROM perfume_cards"),
         "perfumes": rows(db, "SELECT p.*,EXISTS(SELECT 1 FROM perfume_photos f WHERE f.perfume_id=p.id) AS has_photo FROM perfumes p ORDER BY p.name COLLATE NOCASE"),
         "recipes": rows(db, "SELECT * FROM recipes ORDER BY perfume,article"),
         "customers": rows(db, "SELECT * FROM contacts WHERE kind='customer' AND archived=0 ORDER BY name COLLATE NOCASE,id"),
@@ -1005,6 +1008,21 @@ STOCK_ACTIONS = {
 }
 
 
+CARD_FIELDS = ("display_name", "tagline", "concentration", "gender", "size", "description", "top", "heart", "base", "character", "reference")
+
+
+def save_perfume_card(db, data):
+    pid = integer(data.get("id"))
+    get_row(db, "SELECT id FROM perfumes WHERE id=?", (pid,))
+    contents = {}
+    for field in CARD_FIELDS:
+        value = data.get(field, "")
+        if not isinstance(value, str) or len(value) > 2000:
+            raise Problem("Testo della scheda non valido (massimo 2000 caratteri per campo).")
+        contents[field] = value.strip()
+    db.execute("INSERT INTO perfume_cards VALUES(?,?) ON CONFLICT(perfume_id) DO UPDATE SET contents=excluded.contents", (pid,json.dumps(contents, ensure_ascii=False)))
+
+
 def save_perfume_photo(db, data):
     perfume_id = integer(data.get("id"))
     get_row(db, "SELECT id FROM perfumes WHERE id=?", (perfume_id,))
@@ -1119,6 +1137,8 @@ def api(env, path, method):
             delete_article(db, data)
         elif action == "stock":
             adjust_stock(db, data)
+        elif action == "perfume-card":
+            save_perfume_card(db, data)
         elif action == "perfume-photo":
             save_perfume_photo(db, data)
         elif action == "perfume":
