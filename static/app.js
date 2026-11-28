@@ -63,6 +63,7 @@ let query = "";
 let purchaseDate = "";
 let purchaseDateOrder = "descending";
 let sortDocumentsByNumber = false;
+let articlePerfumeOrder = null;
 let navOpen = false;
 let notificationTimer;
 
@@ -375,7 +376,7 @@ function printableCopy(source) {
     }
   });
   copy.querySelectorAll("td,th").forEach(cell => {
-    const link = cell.querySelector('button[data-action^="ledger:"],button[data-action^="supplier-totals"],button[data-action="sort-purchase-date"],button[data-action="sort-document-number"],button[data-action^="purchase-document:"],button[data-action^="article-history:"],button[data-action^="ecommerce-order:"],button[data-action^="ecommerce-customer:"]');
+    const link = cell.querySelector('button[data-action^="ledger:"],button[data-action^="supplier-totals"],button[data-action="sort-purchase-date"],button[data-action="sort-document-number"],button[data-action="sort-article-perfume"],button[data-action^="purchase-document:"],button[data-action^="article-history:"],button[data-action^="ecommerce-order:"],button[data-action^="ecommerce-customer:"]');
     if (link) link.replaceWith(document.createTextNode(link.textContent));
   });
   copy.querySelectorAll("button,[hidden],.form-error,.scenario-library,.photo-controls").forEach(node => node.remove());
@@ -773,6 +774,15 @@ function filtered(key) {
     item.contact,item.description,item.notes,
     key === "articles" ? state.suppliers.find(supplier => supplier.id === item.supplier_id)?.name : undefined].some(value =>
     String(value ?? "").toLocaleLowerCase("it").includes(term)));
+  if (key === "articles" && articlePerfumeOrder) {
+    const names = new Map(state.perfumes.map(perfume => [perfume.id,perfume.name]));
+    return matches.sort((a,b) => {
+      const left = names.get(a.scentora_perfume_id) ?? "";
+      const right = names.get(b.scentora_perfume_id) ?? "";
+      if (!left || !right) return !left === !right ? a.name.localeCompare(b.name,"it",{sensitivity:"base"}) : !left ? 1 : -1;
+      return (articlePerfumeOrder === "ascending" ? 1 : -1) * left.localeCompare(right,"it",{sensitivity:"base",numeric:true}) || a.name.localeCompare(b.name,"it",{sensitivity:"base"});
+    });
+  }
   if (key === "documents" && sortDocumentsByNumber) {
     return matches.sort((a,b) => a.document_number.localeCompare(b.document_number,"it",{numeric:true,sensitivity:"base"}));
   }
@@ -898,10 +908,12 @@ function table(key, items, movementActions = key === "movements" && section() ==
           + cell("Azioni",button("Modifica",`user:${item.id}`,"inline"),"row-actions");
     }
   }).map(row => `<tr>${row}</tr>`).join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Tabella ${sections[key][0]}"><table aria-label="${sections[key][0]}"><thead><tr>${headings.map(label => `<th scope="col"${key === "purchases" && label === "Data" ? ` aria-sort="${purchaseDateOrder}"` : key === "documents" && label === "NUM. DOC" && sortDocumentsByNumber ? ' aria-sort="ascending"' : ""}>${key === "documents" && label === "NUM. DOC"
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Tabella ${sections[key][0]}"><table aria-label="${sections[key][0]}"><thead><tr>${headings.map(label => `<th scope="col"${key === "articles" && label === "Profumo Scentora" ? ` aria-sort="${articlePerfumeOrder ?? "none"}"` : key === "purchases" && label === "Data" ? ` aria-sort="${purchaseDateOrder}"` : key === "documents" && label === "NUM. DOC" && sortDocumentsByNumber ? ' aria-sort="ascending"' : ""}>${key === "documents" && label === "NUM. DOC"
     ? button("NUM. DOC ↑","sort-document-number","recipe-button")
     : key === "purchases" && label === "Data"
     ? button(purchaseDateOrder === "ascending" ? "Data ↑" : "Data ↓","sort-purchase-date","recipe-button")
+    : key === "articles" && label === "Profumo Scentora"
+    ? button(`Profumo Scentora ${articlePerfumeOrder === "descending" ? "Z–A ↓" : "A–Z ↑"}`,"sort-article-perfume","recipe-button")
     : key === "articles" && label === "Fornitore"
     ? '<button type="button" class="button inline text-link" data-action="supplier-totals" title="Totali acquisti per fornitore">Fornitore</button>'
     : key === "documents" && label === "Totale documento" ? 'Totale documento<br><span>Imponibile</span>' : key === "purchases" && label.endsWith(" Imponibile") ? label.replace(" Imponibile", "<br>Imponibile") : label}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
@@ -1594,6 +1606,11 @@ document.addEventListener("click", async event => {
   else if (action === "ecommerce-order") openEcommerceOrder(Number(id));
   else if (action === "ecommerce-customer") openEcommerceCustomer(Number(id));
   else if (action === "purchase-document") openPurchaseDocument(Number(id));
+  else if (action === "sort-article-perfume") {
+    articlePerfumeOrder = articlePerfumeOrder === "ascending" ? "descending" : "ascending";
+    renderSearchResults();
+    document.querySelector('[data-action="sort-article-perfume"]')?.focus();
+  }
   else if (action === "sort-document-number") {
     sortDocumentsByNumber = true;
     renderSearchResults();
