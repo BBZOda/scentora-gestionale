@@ -371,6 +371,10 @@ def login(db, data, ip):
 
 
 EQUIVALENCES = json.loads(os.getenv("SCENTORA_EQUIVALENCES", "[]"))
+# Include the new catalog correspondence alongside configured equivalences.
+if not any(str(item.get("code", "")).strip().upper() == "N71" for item in EQUIVALENCES):
+    EQUIVALENCES.append({"code": "N71", "description": "DARK VANILLA - MONTALE", "name": "Black Vanilla"})
+EQUIVALENCES.sort(key=lambda item: item.get("name", "").casefold())
 
 
 def state(db, user):
