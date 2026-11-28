@@ -853,7 +853,7 @@ function table(key, items, movementActions = key === "movements" && section() ==
       case "perfumes":
         return cell("Profumo",`<div class="perfume-name-cell">
           <button type="button" class="photo-thumbnail" data-action="perfume-photo:${item.id}" aria-label="Foto di ${name}">${perfumePhoto(item)}</button>
-          <strong>${name}</strong>${button("Scheda",`view-perfume-card:${item.id}`,"perfume-card-short")}</div>`) + cell("Unità",escape(unit(item.unit)))
+          <strong>${name}</strong>${button("Scheda",`view-perfume-card:${item.id}`,"perfume-card-short")}</div>`) + cell("Unità",`<span class="perfume-unit-offset">${escape(unit(item.unit))}</span>`)
           + cell("Costo distinta Imponibile",euro(cost(item.id)),"numeric") + cell("Prezzo vendita IVATO",saleMoney.format(item.price / scale),"numeric")
           + cell("Giacenza",format(item.stock),"numeric")
           + cell("Azioni",button("Carica",`produce:${item.id}`,"inline perfume-load") + button("Distinta Art.",`perfume:${item.id}`,"inline recipe-button") + " " + button("Producibilità",`production-capacity:${item.id}`,"inline secondary"),"row-actions");
@@ -923,6 +923,7 @@ function table(key, items, movementActions = key === "movements" && section() ==
     ? button(`Profumo Scentora ${articlePerfumeOrder === "descending" ? "Z–A ↓" : "A–Z ↑"}`,"sort-article-perfume","recipe-button")
     : key === "articles" && label === "Fornitore"
     ? '<button type="button" class="button inline text-link" data-action="supplier-totals" title="Totali acquisti per fornitore">Fornitore</button>'
+    : key === "perfumes" && label === "Unità" ? '<span class="perfume-unit-offset">Unità</span>'
     : key === "documents" && label === "Totale documento" ? 'Totale documento<br><span>Imponibile</span>' : key === "purchases" && label.endsWith(" Imponibile") ? label.replace(" Imponibile", "<br>Imponibile") : label}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 

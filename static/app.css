@@ -551,3 +551,7 @@ button[data-action="sort-article-perfume"] { white-space: nowrap; overflow-wrap:
   table[aria-label="Profumi"] th:nth-child(3) { width: 17%; }
   table[aria-label="Profumi"] :is(th,td):nth-child(2) { text-align: center; padding-inline: 12px; }
 }
+
+@media (min-width: 761px) {
+  .perfume-unit-offset { display: inline-block; transform: translateX(1.5cm); }
+}
