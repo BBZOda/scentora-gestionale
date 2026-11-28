@@ -853,7 +853,7 @@ function table(key, items, movementActions = key === "movements" && section() ==
       case "perfumes":
         return cell("Profumo",`<div class="perfume-name-cell">
           <button type="button" class="photo-thumbnail" data-action="perfume-photo:${item.id}" aria-label="Foto di ${name}">${perfumePhoto(item)}</button>
-          <strong>${name}</strong></div>`) + cell("Unità",escape(unit(item.unit)))
+          <strong>${name}</strong>${button("Scheda",`view-perfume-card:${item.id}`,"perfume-card-short")}</div>`) + cell("Unità",escape(unit(item.unit)))
           + cell("Costo distinta Imponibile",euro(cost(item.id)),"numeric") + cell("Prezzo vendita IVATO",saleMoney.format(item.price / scale),"numeric")
           + cell("Giacenza",format(item.stock),"numeric")
           + cell("Azioni",button("Carica",`produce:${item.id}`,"inline perfume-load") + button("Distinta Art.",`perfume:${item.id}`,"inline recipe-button") + " " + button("Producibilità",`production-capacity:${item.id}`,"inline secondary"),"row-actions");
