@@ -79,7 +79,7 @@ const recipe = id => state.recipes.filter(line => line.perfume === id);
 const lineCost = (item,quantity) => (item?.cost ?? 0) * quantity;
 const cost = id => recipe(id).reduce((total,line) => total + lineCost(article(line.article),line.amount / scale), 0);
 const button = (label, action, type = "secondary", symbol = "") => `<button type="button" class="button ${type}" data-action="${action}">${symbol ? icon(symbol) : ""}${label}</button>`;
-const brand = `<a class="brand brand-logo" href="#dashboard" aria-label="Scentora · Gestionale di produzione"><img src="/scentora-logo.png" alt="Scentora · Profumi che ispirano" width="605" height="204"><small>GESTIONALE DI PRODUZIONE</small></a>`;
+const brand = `<a class="brand brand-logo" href="#dashboard" aria-label="Nosed · Gestionale di produzione"><span style="font-family:Georgia,serif;font-size:2rem;letter-spacing:.15em;color:inherit">NOSED</span><small>GESTIONALE DI PRODUZIONE</small></a>`;
 
 async function request(path, data) {
   let response;
@@ -120,7 +120,7 @@ async function refresh() {
 
 function renderLogin() {
   state = undefined;
-  root.innerHTML = `<main id="main" class="login"><div class="login-card">${brand}<h1>Accedi a Scentora</h1>
+  root.innerHTML = `<main id="main" class="login"><div class="login-card">${brand}<h1>Accedi a Nosed</h1>
     <form id="login-form">
       <label>Utente<input name="utente" autocomplete="username" required maxlength="120"></label>
       <label>Password<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label>
@@ -152,7 +152,7 @@ function render() {
     <main id="main" tabindex="-1"${current === "purchases" ? ' class="fixed-list-page purchases-page"' : ["perfumes","articles"].includes(current) ? ' class="fixed-list-page"' : ""}>
       <header class="topbar">
         <button class="icon-button menu-button" data-action="menu" aria-label="Menu principale" aria-expanded="${navOpen}" aria-controls="sidebar">${icon(navOpen ? "close" : "menu")}</button>
-        <span class="breadcrumb">Scentora <span aria-hidden="true">/</span> ${sections[current][0]}</span>
+        <span class="breadcrumb">Nosed <span aria-hidden="true">/</span> ${sections[current][0]}</span>
         ${state.demo ? '<span class="demo-chip">Modalità demo</span>' : ""}
       </header>
       <div class="work" id="work">${current === "dashboard" ? dashboard() : current === "archives" ? archives() : current === "analysis" ? analysisPage() : listing(current)}</div>
@@ -166,8 +166,8 @@ function dashboard() {
     ["Profumi a catalogo", state.perfumes.length, "perfumes", "bottle"],
     ["Movimenti registrati", state.movements.length >= 100 ? "100+" : state.movements.length, "movements", "clock"]];
   return `<section class="hero">
-      <div class="hero-logo"><img src="/scentora-logo.png" alt="Scentora · Profumi che ispirano" width="605" height="204"></div>
-      <div class="hero-content"><p class="eyebrow">SCENTORA / PRODUZIONE</p><h1>Panoramica</h1>
+      <div class="hero-logo"><span style="font-family:Georgia,serif;font-size:2rem;letter-spacing:.15em;color:inherit">NOSED</span></div>
+      <div class="hero-content"><p class="eyebrow">NOSED / PRODUZIONE</p><h1>Panoramica</h1>
       <p>Giacenze, distinte base e carichi di produzione.</p>
       </div>
       <a class="button primary hero-site-link" href="https://www.scentora.it/" target="_blank" rel="noopener noreferrer">VAI AL SITO ${icon("arrow")}</a>
@@ -191,7 +191,7 @@ const settings = {
   "ecommerce-customers": ["Consulta i clienti Shopify e il loro storico acquisti.", "", "", "Cerca per nome, email o telefono"],
   equipment: ["Consulta gli attrezzi per la produzione.", "Nuovo attrezzo", "equipment", "Cerca per descrizione, fornitore o note"],
   documents: ["Documenti registrati negli acquisti, con data e fornitore.", "", "", "Cerca per numero documento o fornitore"],
-  equivalents: ["Corrispondenze tra codici, equivalenze e profumi Scentora.", "", "", "Cerca per codice, equivalenza o profumo"],
+  equivalents: ["Corrispondenze tra codici, equivalenze e profumi Nosed.", "", "", "Cerca per codice, equivalenza o profumo"],
   vat_codes: ["Gestisci le aliquote IVA disponibili nelle schede.", "Nuovo codice IVA", "vat-code", "Cerca un codice IVA"],
   units: ["Unità di misura disponibili nelle schede.", "Nuova unità", "unit", "Cerca un’unità"],
   users: ["Gestisci gli account e i ruoli di accesso.", "Nuovo utente", "user", "Cerca un utente"],
@@ -400,7 +400,7 @@ function printReport(fromDialog) {
   const title = document.createElement("h1");
   title.textContent = fromDialog ? dialog.querySelector("#dialog-title").textContent : sections[key][0];
   const brand = document.createElement("p");
-  brand.textContent = "SCENTORA";
+  brand.textContent = "NOSED";
   brand.className = "print-brand";
   const content = printableCopy(source);
   content.querySelectorAll(".hero,.panel-heading").forEach(node => node.remove());
@@ -447,7 +447,7 @@ function capacityStep(current, divisor) {
 
 const cardFields = [["display_name","Nome nella scheda"],["tagline","Frase di presentazione"],["concentration","Concentrazione"],["gender","Destinatari"],["size","Formato"],["top","Note di testa"],["heart","Note di cuore"],["base","Note di fondo"],["character","Carattere"],["reference","Fragranza di riferimento"]];
 function perfumeCardData(id){const row=(state.perfume_cards||[]).find(c=>c.perfume_id===id);return row?JSON.parse(row.contents):{}}
-function viewPerfumeCard(id){const item=state.perfumes.find(p=>p.id===id);if(!item)return;const c=perfumeCardData(id);dialog.innerHTML=`<div class="dialog-heading"><h2 id="dialog-title">Scheda Profumo</h2>${button("Chiudi","close")}</div><div class="dialog-content"><article class="fragrance-card"><div class="fragrance-picture">${item.has_photo?perfumePhoto(item):'<div class="fragrance-monogram">S</div>'}</div><div class="fragrance-copy"><p class="fragrance-brand">SCENTORA</p><h2>${escape(c.display_name||item.name)}</h2><p class="fragrance-tagline">${escape(c.tagline)}</p><p class="fragrance-specs">${[c.concentration,c.gender,c.size].filter(Boolean).map(escape).join(' · ')}</p><p>${escape(c.description)}</p><dl>${[["Testa",c.top],["Cuore",c.heart],["Fondo",c.base]].map(([label,value])=>value?`<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`:'').join('')}</dl><p class="fragrance-character">${escape(c.character)}</p>${c.reference?`<p class="fragrance-reference">Fragranza di riferimento<br><strong>${escape(c.reference)}</strong></p>`:''}${Object.keys(c).length?'':'<p>Inserisci i contenuti della scheda per completare questa anteprima.</p>'}</div></article></div><div class="dialog-actions">${button("Torna al prodotto",`perfume:${id}`,"secondary")}${button("Inserisci / Modifica",`edit-perfume-card:${id}`,"secondary")}${button("STAMPA","print-dialog","recipe-button")}</div>`;if(!dialog.open)dialog.showModal()}
+function viewPerfumeCard(id){const item=state.perfumes.find(p=>p.id===id);if(!item)return;const c=perfumeCardData(id);dialog.innerHTML=`<div class="dialog-heading"><h2 id="dialog-title">Scheda Profumo</h2>${button("Chiudi","close")}</div><div class="dialog-content"><article class="fragrance-card"><div class="fragrance-picture">${item.has_photo?perfumePhoto(item):'<div class="fragrance-monogram">N</div>'}</div><div class="fragrance-copy"><p class="fragrance-brand">NOSED</p><h2>${escape(c.display_name||item.name)}</h2><p class="fragrance-tagline">${escape(c.tagline)}</p><p class="fragrance-specs">${[c.concentration,c.gender,c.size].filter(Boolean).map(escape).join(' · ')}</p><p>${escape(c.description)}</p><dl>${[["Testa",c.top],["Cuore",c.heart],["Fondo",c.base]].map(([label,value])=>value?`<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`:'').join('')}</dl><p class="fragrance-character">${escape(c.character)}</p>${c.reference?`<p class="fragrance-reference">Fragranza di riferimento<br><strong>${escape(c.reference)}</strong></p>`:''}${Object.keys(c).length?'':'<p>Inserisci i contenuti della scheda per completare questa anteprima.</p>'}</div></article></div><div class="dialog-actions">${button("Torna al prodotto",`perfume:${id}`,"secondary")}${button("Inserisci / Modifica",`edit-perfume-card:${id}`,"secondary")}${button("STAMPA","print-dialog","recipe-button")}</div>`;if(!dialog.open)dialog.showModal()}
 function fillCardExample(){const example={display_name:"After Hours",tagline:"Il calore del cognac, la dolcezza delle spezie.",concentration:"Eau de Parfum",gender:"Unisex",size:"50 ml",description:"Una fragranza calda e avvolgente: il carattere del cognac incontra un cuore speziato e un fondo morbido e goloso.",top:"Cognac",heart:"Cannella, fava tonka, quercia",base:"Pralina, vaniglia, sandalo",character:"Caldo · Speziato · Goloso · Avvolgente",reference:"Angels’ Share — By Kilian"};for(const [key,value] of Object.entries(example))dialog.querySelector(`[name="${key}"]`).value=value}
 
 function perfumePhoto(item) {
@@ -810,7 +810,7 @@ function table(key, items, movementActions = key === "movements" && section() ==
       <span>${query ? "Prova un altro termine di ricerca." : messages[key]}</span></div>`;
   }
   const headings = {
-    articles:["Codice","Descrizione Articolo","Profumo Scentora","Unità","Costo unitario Imponibile","Giacenza","Valore Imponibile","Azioni","Fornitore"],
+    articles:["Codice","Descrizione Articolo","Profumo NOSED","Unità","Costo unitario Imponibile","Giacenza","Valore Imponibile","Azioni","Fornitore"],
     perfumes:["Profumo","Unità","Costo distinta Imponibile","Prezzo vendita IVATO","Giacenza","Azioni"],
     movements:["Profumo","Data","Movimento","Operatore","Quantità","Note",...(movementActions ? ["Azioni"] : [])],
     customers:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
@@ -823,7 +823,7 @@ function table(key, items, movementActions = key === "movements" && section() ==
     purchases:["Data","NUM. DOC","Fornitore","Articolo di base","Costo unitario Imponibile","Unità di misura","Quantità","Totale Imponibile","Note","Azioni"],
     vat_codes:["Codice IVA","Azioni"],
     units:["Unità di misura"],
-    equivalents:["Codice","Equivalenza","Profumo Scentora"],
+    equivalents:["Codice","Equivalenza","Profumo NOSED"],
     users:["Utente","Ruolo","Stato","Azioni"],
   }[key];
   const documentTotals = new Map();
@@ -841,7 +841,7 @@ function table(key, items, movementActions = key === "movements" && section() ==
         const supplier = state.suppliers.find(entry => entry.id === item.supplier_id);
         return cell("Codice",`<span class="code">${escape(item.code)}</span>`)
           + cell("Descrizione Articolo",`<strong>${name}</strong>`)
-          + cell("Profumo Scentora",escape(state.perfumes.find(perfume => perfume.id === item.scentora_perfume_id)?.name))
+          + cell("Profumo NOSED",escape(state.perfumes.find(perfume => perfume.id === item.scentora_perfume_id)?.name))
           + cell("Unità",escape(unit(item.unit))) + cell("Costo unitario Imponibile",unitEuro(item.cost),"numeric")
           + cell("Giacenza",`<button type="button" class="button inline text-link" data-action="article-history:${item.id}" title="Storico giacenza"><span class="stock ${item.stock ? "" : "zero"}">${format(item.stock)}</span></button>`,"numeric")
           + cell("Valore Imponibile",stockMoney(stockValue(item)),"numeric")
@@ -865,7 +865,7 @@ function table(key, items, movementActions = key === "movements" && section() ==
           + cell("Note",escape(item.notes),"notes-cell")
           + (movementActions ? cell("Azioni",`<div class="purchase-actions">${button("Modifica",`edit-movement:${item.id}`,"recipe-button")}${button("Elimina",`confirm-movement:${item.id}`,"article-delete")}</div>`,"row-actions") : "");
       case "equivalents":
-        return cell("Codice",escape(item.code)) + cell("Equivalenza",escape(item.description)) + cell("Profumo Scentora",name);
+        return cell("Codice",escape(item.code)) + cell("Equivalenza",escape(item.description)) + cell("Profumo NOSED",name);
       case "vat_codes":
         return cell("Codice IVA",`<strong>${escape(item.name)}</strong>`) + cell("Azioni",state.user.role === "admin" ? button("Modifica",`vat-code:${item.id}`,"inline") + button("Elimina",`delete-vat-code:${item.id}`,"inline") : "—");
       case "units":
@@ -915,15 +915,15 @@ function table(key, items, movementActions = key === "movements" && section() ==
           + cell("Azioni",button("Modifica",`user:${item.id}`,"inline"),"row-actions");
     }
   }).map(row => `<tr>${row}</tr>`).join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Tabella ${sections[key][0]}"><table aria-label="${sections[key][0]}"><thead><tr>${headings.map(label => `<th scope="col"${key === "articles" && label === "Profumo Scentora" ? ` aria-sort="${articlePerfumeOrder ?? "none"}"` : key === "purchases" && label === "Data" ? ` aria-sort="${purchaseDateOrder}"` : key === "documents" && label === "NUM. DOC" && sortDocumentsByNumber ? ' aria-sort="ascending"' : ""}>${key === "documents" && label === "NUM. DOC"
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Tabella ${sections[key][0]}"><table aria-label="${sections[key][0]}"><thead><tr>${headings.map(label => `<th scope="col"${key === "articles" && label === "Profumo NOSED" ? ` aria-sort="${articlePerfumeOrder ?? "none"}"` : key === "purchases" && label === "Data" ? ` aria-sort="${purchaseDateOrder}"` : key === "documents" && label === "NUM. DOC" && sortDocumentsByNumber ? ' aria-sort="ascending"' : ""}>${key === "documents" && label === "NUM. DOC"
     ? button("NUM. DOC ↑","sort-document-number","recipe-button")
     : key === "purchases" && label === "Data"
     ? button(purchaseDateOrder === "ascending" ? "Data ↑" : "Data ↓","sort-purchase-date","recipe-button")
-    : key === "articles" && label === "Profumo Scentora"
-    ? button(`Profumo Scentora ${articlePerfumeOrder === "descending" ? "Z–A ↓" : "A–Z ↑"}`,"sort-article-perfume","recipe-button")
+    : key === "articles" && label === "Profumo NOSED"
+    ? button(`Profumo NOSED ${articlePerfumeOrder === "descending" ? "Z–A ↓" : "A–Z ↑"}`,"sort-article-perfume","recipe-button")
     : key === "articles" && label === "Fornitore"
     ? '<button type="button" class="button inline text-link" data-action="supplier-totals" title="Totali acquisti per fornitore">Fornitore</button>'
-    : key === "perfumes" && label === "Profumo" ? '<span style="font-size:1rem;white-space:nowrap">Profumo SCENTORA</span>'
+    : key === "perfumes" && label === "Profumo" ? '<span style="font-size:1rem;white-space:nowrap">Profumo NOSED</span>'
     : key === "perfumes" && label === "Unità" ? '<span class="perfume-unit-offset">Unità</span>'
     : key === "documents" && label === "Totale documento" ? 'Totale documento<br><span>Imponibile</span>' : key === "purchases" && label.endsWith(" Imponibile") ? label.replace(" Imponibile", "<br>Imponibile") : label}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
@@ -1020,7 +1020,7 @@ function modal(action,id,keepEquivalences = false) {
       title = item ? "Modifica articolo" : "Nuovo articolo di base";
       fields = `<div class="form-grid">${input("Codice","codice",item?.code,'maxlength="40"')}
         ${input("Descrizione Articolo","descrizione",item?.name,'required maxlength="120"')}
-        ${select("Profumo Scentora","scentora_perfume_id",options(state.perfumes,item?.scentora_perfume_id),false)}
+        ${select("Profumo NOSED","scentora_perfume_id",options(state.perfumes,item?.scentora_perfume_id),false)}
         ${select("Fornitore","supplier_id",options(state.suppliers,item?.supplier_id),false)}
         ${units(item?.unit)}
         ${numericInput("Costo unitario Imponibile (€)","cost",item?.cost)}${vatFields(item)}
@@ -1101,7 +1101,7 @@ function modal(action,id,keepEquivalences = false) {
         ${input("NUM. DOC","document_number","","maxlength=\"80\"")}</div>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Righe di acquisto">
           <table class="purchase-lines"><thead><tr>
-            ${["Codice","Descrizione Articolo","Profumo Scentora","Unità di misura","Costo unitario (€)","Quantità","Note","Azioni"].map(heading => `<th scope="col">${heading}</th>`).join("")}
+            ${["Codice","Descrizione Articolo","Profumo NOSED","Unità di misura","Costo unitario (€)","Quantità","Note","Azioni"].map(heading => `<th scope="col">${heading}</th>`).join("")}
           </tr></thead><tbody>${purchaseLine()}</tbody></table>
         </div>
         ${button("Aggiungi articolo","add-purchase-line","secondary","plus")}`;
