@@ -10,6 +10,7 @@ const sections = {
   perfumes: ["Profumi", "bottle"],
   movements: ["Produzione", "clock"],
   customers: ["Apporto Soci", "users"],
+  clients: ["Clienti", "users"],
   suppliers: ["Fornitori", "box"],
   receipts: ["Incassi", "wallet"],
   "ecommerce-sales": ["Vendite E-commerce", "wallet"],
@@ -184,6 +185,7 @@ const settings = {
   perfumes: ["Consulta il catalogo e configura le distinte base.", "Nuovo profumo", "perfume", "Cerca un profumo"],
   movements: ["Consulta gli ultimi 100 carichi e scarichi di profumi.", "Carica profumo", "produce", "Cerca per profumo, operatore o note"],
   customers: ["Consulta le anagrafiche e i movimenti di incasso.", "Nuovo cliente", "customer", "Cerca per nome, città o telefono"],
+  clients: ["Gestisci le anagrafiche clienti.", "Nuovo cliente", "client", "Cerca per nome, città o telefono"],
   suppliers: ["Consulta le anagrafiche e i movimenti di spesa.", "Nuovo fornitore", "supplier", "Cerca per nome, città, nazione o telefono"],
   receipts: ["Registra gli incassi dei clienti.", "Nuovo incasso", "receipt", "Cerca per cliente, profumo o note"],
   purchases: ["Registra gli acquisti dai fornitori e aggiorna la giacenza degli articoli.", "Nuovo acquisto", "purchase", "Cerca per numero documento, fornitore, articolo o note"],
@@ -802,7 +804,7 @@ function table(key, items, movementActions = key === "movements") {
   if (!items.length) {
     const messages = {articles:"Aggiungi il primo articolo di base.", perfumes:"Crea un profumo con la sua distinta base.",
       movements:"I movimenti confermati compariranno qui.", units:"Aggiungi un’unità di misura.", users:"Crea il primo utente.",
-      customers:"Aggiungi il primo cliente.", suppliers:"Aggiungi il primo fornitore.",
+      clients:"Aggiungi il primo cliente.", customers:"Aggiungi il primo cliente.", suppliers:"Aggiungi il primo fornitore.",
       "ecommerce-sales":"Gli ordini compariranno qui dopo l’importazione da Shopify.",
       "ecommerce-customers":"I clienti compariranno qui insieme agli ordini importati da Shopify.",
       equipment:"Aggiungi il primo attrezzo.", receipts:"Registra il primo incasso.", purchases:"Registra il primo acquisto."};
@@ -813,6 +815,7 @@ function table(key, items, movementActions = key === "movements") {
     articles:["Codice","Descrizione Articolo","Profumo NOSED","Unità","Costo unitario Imponibile","Giacenza","Valore Imponibile","Azioni","Fornitore"],
     perfumes:["Profumo","Unità","Costo distinta Imponibile","Prezzo vendita IVATO","Giacenza","Azioni"],
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Note",...(movementActions ? ["Azioni"] : [])],
+    clients:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     customers:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     suppliers:["Nome","Indirizzo","Città","Nazione","Telefono","Contabile","Azioni"],
     receipts:["Data","Cliente","Profumo","Importo","Note"],
@@ -871,6 +874,7 @@ function table(key, items, movementActions = key === "movements") {
         return cell("Codice IVA",`<strong>${escape(item.name)}</strong>`) + cell("Azioni",state.user.role === "admin" ? button("Modifica",`vat-code:${item.id}`,"inline") + button("Elimina",`delete-vat-code:${item.id}`,"inline") : "—");
       case "units":
         return cell("Unità di misura",`<strong>${name}</strong>`);
+      case "clients":
       case "customers":
       case "suppliers":
         return cell("Nome",`<strong>${name}</strong>`) + cell("Indirizzo",escape(item.address))
@@ -1003,7 +1007,7 @@ function modal(action,id,keepEquivalences = false) {
     "vat-code":state.vat_codes, "delete-vat-code":state.vat_codes,
     equipment:state.equipment, "delete-equipment":state.equipment,
     article:state.articles, stock:state.articles, perfume:state.perfumes,
-    "perfume-card":state.perfumes, produce:state.perfumes, user:state.users, customer:state.customers, supplier:state.suppliers,
+    "perfume-card":state.perfumes, produce:state.perfumes, user:state.users, client:state.clients, customer:state.customers, supplier:state.suppliers,
   }[action] || []).find(record => record.id === id) : undefined;
   let title, fields, label = "Salva";
   switch (action) {
@@ -1084,9 +1088,10 @@ function modal(action,id,keepEquivalences = false) {
       title = "Nuova unità di misura";
       fields = input("Unità di misura","unità","","required maxlength=24");
       break;
+    case "client":
     case "customer":
     case "supplier":
-      title = action === "customer" ? (item ? "Modifica cliente" : "Nuovo cliente")
+      title = action !== "supplier" ? (item ? "Modifica cliente" : "Nuovo cliente")
         : (item ? "Modifica fornitore" : "Nuovo fornitore");
       fields = `<div class="form-grid">${input("Nome","nome",item?.name,'required maxlength="120"')}
         ${input("Indirizzo","indirizzo",item?.address,'maxlength="200"')}
@@ -1133,12 +1138,12 @@ function modal(action,id,keepEquivalences = false) {
       if (original && !products.some(entry => entry.id === original.article_id)) {
         products.push({id: original.article_id,name: original.description});
       }
-      if (!contacts.length) return notify(receipt ? "Crea prima un cliente." : "Crea prima un fornitore.");
+      if (receipt && !contacts.length) return notify("Crea prima un cliente.");
       if (!receipt && !products.length) return notify("Crea prima un articolo di base.");
       title = receipt ? "Nuovo incasso / Apporto Soci" : original ? "Modifica acquisto" : "Nuovo acquisto articolo";
       label = receipt ? "Registra" : original ? "Salva" : "Registra acquisto";
       fields = `<div class="form-grid">${input("Data","data",original?.occurred_on ?? today.format(new Date()),'type="date" required')}
-        ${select(receipt ? "Cliente" : "Fornitore","contact",options(contacts,original?.contact_id))}
+        ${select(receipt ? "Cliente" : "Fornitore","contact",options(contacts,original?.contact_id) + (receipt ? "" : '<option value="__create_supplier__">+ CREA FORNITORE</option>'))}
         ${receipt ? "" : input("NUM. DOC","document_number",original?.document_number,'maxlength="80"')}
         ${receipt ? select("Profumo","perfume",options(products),false) + numericInput("Importo (€)","amount")
           : select("Articolo di base","article",options(products,original?.article_id,articleLabel))
@@ -1196,12 +1201,12 @@ function modal(action,id,keepEquivalences = false) {
       <button type="button" class="icon-button" data-action="close" aria-label="Chiudi">${icon("close")}</button></div></div>
     <form data-form="${action}" data-id="${id || ""}">
       <div class="dialog-content">${fields}<p class="form-error" role="alert" hidden></p></div>
-      <div class="dialog-actions">${item && ["article","customer","supplier"].includes(action)
+      <div class="dialog-actions">${item && ["article","client","customer","supplier"].includes(action)
         ? button("Elimina",`confirm-${action}-delete:${item.id}`,"article-delete delete-start") : ""}
         ${action === "perfume" ? `<div class="perfume-footer-tools">${recipeCopyControls(id)}
           <button type="button" class="button secondary" data-action="toggle-equivalences"
             aria-controls="recipe-equivalences" aria-expanded="${keepEquivalences}">Vis. Tabella Equivalenze</button></div>` : ""}
-        ${(item && ["article","perfume","customer","supplier","user","equipment"].includes(action)) || action === "edit-purchase"
+        ${(item && ["article","perfume","client","customer","supplier","user","equipment"].includes(action)) || action === "edit-purchase"
           ? button("STAMPA","print-dialog","recipe-button") : ""}
         ${button("Annulla","close")}<button class="button primary" type="submit">${label}</button></div>
     </form>`;
@@ -1259,9 +1264,9 @@ function confirmArticleDelete(id) {
 }
 
 function confirmContactDelete(kind,id) {
-  const item = state[kind === "customer" ? "customers" : "suppliers"].find(contact => contact.id === id);
+  const item = state[kind === "client" ? "clients" : kind === "customer" ? "customers" : "suppliers"].find(contact => contact.id === id);
   if (!item) return;
-  const label = kind === "customer" ? "cliente" : "fornitore";
+  const label = kind !== "supplier" ? "cliente" : "fornitore";
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare il ${label}?</h2>
     <button class="icon-button" data-action="close" aria-label="Chiudi">${icon("close")}</button></div>
     <form data-form="delete-contact" data-id="${id}">
@@ -1455,7 +1460,7 @@ function formData(form) {
   }
   if (action === "equipment") data.supplier_id = Number(data.supplier_id);
   if (action === "user") data.active = data.active === "true";
-  if (action === "customer" || action === "supplier") data.kind = action;
+  if (action === "client" || action === "customer" || action === "supplier") data.kind = action;
   if (action === "receipt" || action === "purchase" || action === "edit-purchase") {
     data.contact = Number(data.contact);
     data.request_key = form.dataset.requestKey;
@@ -1494,13 +1499,13 @@ function formData(form) {
 }
 
 async function openLedger(id) {
-  const contact = [...state.customers, ...state.suppliers].find(item => item.id === id);
+  const contact = [...state.customers, ...(state.clients ?? []), ...state.suppliers].find(item => item.id === id);
   const movement = state.accounting.find(item => item.contact_id === id);
   const equipment = state.equipment.filter(item => item.supplier_id === id);
   const name = contact?.name ?? movement?.contact ?? equipment[0]?.contact;
   const kind = contact?.kind ?? movement?.kind ?? (equipment.length ? "supplier" : null);
   if (!name) return;
-  const category = kind === "customer" ? "Incassi" : "Acquisto Articoli";
+  const category = kind !== "supplier" ? "Incassi" : "Acquisto Articoli";
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Contabile · ${escape(name)}</h2>
     <div class="dialog-heading-actions">
       ${kind === "supplier" ? '<button type="button" id="ledger-notes" class="button recipe-button" aria-controls="ledger-content" disabled>ELENCO SEPARATO</button>' : ""}
@@ -1583,6 +1588,7 @@ document.addEventListener("submit", async event => {
     await request(data.kind ? "contact" : action, data);
     if (dialog.open) dialog.close();
     await refresh();
+    if (action === "supplier" && supplierPurchaseDraft) restoreSupplierPurchase(true);
     if(action === "perfume-card") viewPerfumeCard(data.id);
     const messages = {
       produce: "Carico registrato e magazzino aggiornato.",
@@ -1665,7 +1671,7 @@ document.addEventListener("click", async event => {
     document.querySelector("#sidebar").classList.toggle("open", navOpen);
     control.setAttribute("aria-expanded",navOpen);
     control.innerHTML = icon(navOpen ? "close" : "menu");
-  } else if (action === "close") dialog.close();
+  } else if (action === "close") { if (supplierPurchaseDraft) restoreSupplierPurchase(false); else dialog.close(); }
   else if (action === "open-archives" && section() === "archives") openArchives();
   else if (action === "open-equipment-list") {
     const draft = new FormData(dialog.querySelector('form[data-form="equipment"]'));
@@ -1736,6 +1742,7 @@ document.addEventListener("click", async event => {
     if (!picker.hidden) picker.querySelector("select")?.focus();
   }
   else if (action === "confirm-article-delete") confirmArticleDelete(Number(id));
+  else if (action === "confirm-client-delete") confirmContactDelete("client",Number(id));
   else if (action === "confirm-customer-delete") confirmContactDelete("customer",Number(id));
   else if (action === "confirm-supplier-delete") confirmContactDelete("supplier",Number(id));
   else if (action === "edit-movement") editMovement(Number(id));
@@ -1818,3 +1825,29 @@ window.addEventListener("hashchange", () => {
   window.scrollTo(0,0);
 });
 refresh();
+
+let supplierPurchaseDraft = null;
+function restoreSupplierPurchase(created) {
+  const draft = supplierPurchaseDraft;
+  if (!draft) return;
+  supplierPurchaseDraft = null;
+  dialog.innerHTML = draft.html;
+  for (const [index,value] of draft.values.entries()) {
+    const field = dialog.querySelectorAll("input,select,textarea")[index];
+    if (field) field.value = value;
+  }
+  const supplier = created ? state.suppliers.find(item => !draft.ids.includes(item.id)) : null;
+  const select = dialog.querySelector('select[name="contact"]');
+  select.innerHTML = options(state.suppliers, supplier?.id ?? Number(draft.contact)) + '<option value="__create_supplier__">+ CREA FORNITORE</option>';
+  if (!dialog.open) dialog.showModal();
+  updatePreview();
+}
+document.addEventListener("change", event => {
+  const control = event.target;
+  if (!(control instanceof HTMLSelectElement) || control.name !== "contact" || control.value !== "__create_supplier__") return;
+  const form = control.closest("form");
+  if (!["purchase","edit-purchase"].includes(form?.dataset.form)) return;
+  supplierPurchaseDraft = {html:dialog.innerHTML,values:[...dialog.querySelectorAll("input,select,textarea")].map(field => field.value),ids:state.suppliers.map(item=>item.id),contact:""};
+  modal("supplier");
+});
+dialog.addEventListener("cancel", event => { if (supplierPurchaseDraft) {event.preventDefault();restoreSupplierPurchase(false);} });
