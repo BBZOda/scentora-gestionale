@@ -555,3 +555,8 @@ button[data-action="sort-article-perfume"] { white-space: nowrap; overflow-wrap:
 @media (min-width: 761px) {
   .perfume-unit-offset { display: inline-block; transform: translateX(1.5cm); }
 }
+
+/* Mantiene accessibili le azioni dei movimenti di produzione. */
+table[aria-label="Produzione"] .row-actions { position: sticky; right: 0; z-index: 1; background: #f8f3eb; box-shadow: -3px 0 5px #46272014; }
+table[aria-label="Produzione"] th:last-child { position: sticky; right: 0; z-index: 3; background: #efe5d9; min-width: 180px; }
+table[aria-label="Produzione"] .purchase-actions { justify-content: center; flex-wrap: nowrap; }
