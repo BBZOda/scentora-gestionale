@@ -812,7 +812,7 @@ function table(key, items, movementActions = key === "movements" && section() ==
   const headings = {
     articles:["Codice","Descrizione Articolo","Profumo NOSED","Unità","Costo unitario Imponibile","Giacenza","Valore Imponibile","Azioni","Fornitore"],
     perfumes:["Profumo","Unità","Costo distinta Imponibile","Prezzo vendita IVATO","Giacenza","Azioni"],
-    movements:["Profumo","Data","Movimento","Operatore","Quantità","Note",...(movementActions ? ["Azioni"] : [])],
+    movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Note",...(movementActions ? ["Azioni"] : [])],
     customers:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     suppliers:["Nome","Indirizzo","Città","Nazione","Telefono","Contabile","Azioni"],
     receipts:["Data","Cliente","Profumo","Importo","Note"],
@@ -861,6 +861,7 @@ function table(key, items, movementActions = key === "movements" && section() ==
         return cell("Profumo",`<strong>${name}</strong>`) + cell("Data",
           escape(shortDate(item.occurred_on ?? today.format(new Date(item.created.replace(" ","T")+"Z")))))
           + cell("Movimento",item.kind === "unload" ? "Scarico" : "Carico")
+          + cell("Descrizione",escape(item.description))
           + cell("Operatore",escape(item.actor)) + cell("Quantità",format(item.amount),"numeric")
           + cell("Note",escape(item.notes),"notes-cell")
           + (movementActions ? cell("Azioni",`<div class="purchase-actions">${button("Modifica",`edit-movement:${item.id}`,"recipe-button")}${button("Elimina",`confirm-movement:${item.id}`,"article-delete")}</div>`,"row-actions") : "");
@@ -1065,7 +1066,8 @@ function modal(action,id,keepEquivalences = false) {
       label = "Conferma carico";
       fields = `<div class="form-grid">${input("Data","data",today.format(new Date()),'type="date" required')}
         ${select("Profumo","perfume",options(state.perfumes,id || (state.perfumes.length === 1 ? state.perfumes[0].id : null)))}
-        ${numericInput("Quantità da caricare","amount")}</div><div id="production-preview" aria-live="polite"></div>`;
+        ${numericInput("Quantità da caricare","amount")}
+        ${input("Descrizione","description","",'maxlength="200"')}</div><div id="production-preview" aria-live="polite"></div>`;
       break;
     case "unload":
       if (!state.perfumes.length) return notify("Crea prima un profumo.");
@@ -1074,7 +1076,8 @@ function modal(action,id,keepEquivalences = false) {
       fields = `<div class="form-grid">${input("Data","data",today.format(new Date()),'type="date" required')}
         ${select("Profumo","perfume",options(state.perfumes,state.perfumes.length === 1 ? state.perfumes[0].id : null,
           item => `${item.name} · ${format(item.stock)} ${unit(item.unit)} disponibili`))}
-        ${numericInput("Quantità da scaricare","amount")}</div>
+        ${numericInput("Quantità da scaricare","amount")}
+        ${input("Descrizione","description","",'maxlength="200"')}</div>
         <label class="notes-field">Note<textarea name="note" rows="3" maxlength="1000"></textarea></label>`;
       break;
     case "unit":
@@ -1285,7 +1288,8 @@ function editMovement(id) {
       <div class="dialog-content">
         <div class="form-grid">${input("Data","data",day,'type="date" required')}
           ${input("Profumo","display_perfume",item.name,"readonly")}
-          ${numericInput("Quantità","amount",item.amount)}</div>
+          ${numericInput("Quantità","amount",item.amount)}
+          ${input("Descrizione","description",item.description,'maxlength="200"')}</div>
         <label class="notes-field">Note<textarea name="note" rows="3" maxlength="1000">${escape(item.notes)}</textarea></label>
         <p class="form-error" role="alert" hidden></p>
       </div>
