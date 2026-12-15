@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -262,6 +262,8 @@ def migrate_schema(db):
             notes TEXT NOT NULL DEFAULT '', request_key TEXT UNIQUE,
             cancelled INTEGER NOT NULL DEFAULT 0 CHECK(cancelled IN (0,1)),
             CHECK((kind='sale' AND client_id IS NOT NULL) OR (kind='withdrawal' AND client_id IS NULL)))""")
+    if version < 27:
+        db.execute("ALTER TABLE private_cash ADD COLUMN perfume_id INTEGER REFERENCES perfumes(id)")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -403,7 +405,7 @@ def state(db, user):
         "recipes": rows(db, "SELECT * FROM recipes ORDER BY perfume,article"),
         "customers": rows(db, "SELECT * FROM contacts WHERE kind='customer' AND is_client=0 AND archived=0 ORDER BY name COLLATE NOCASE,id"),
         "clients": rows(db, "SELECT id,name,address,city,country,phone,archived,'client' AS kind FROM contacts WHERE kind='customer' AND is_client=1 AND archived=0 ORDER BY name COLLATE NOCASE,id"),
-        "private-sales": rows(db, """SELECT m.*,c.name AS name FROM private_cash m JOIN contacts c ON c.id=m.client_id
+        "private-sales": rows(db, """SELECT m.*,c.name AS name,p.name AS perfume_name FROM private_cash m JOIN contacts c ON c.id=m.client_id LEFT JOIN perfumes p ON p.id=m.perfume_id
             WHERE m.kind='sale' AND m.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
         "cash": rows(db, """SELECT m.*,COALESCE(c.name,'Prelievo') AS name,
             SUM(CASE WHEN m.kind='sale' THEN m.amount ELSE -m.amount END)
@@ -679,7 +681,13 @@ def save_private_cash(db, data, kind):
     client_id = integer(data.get("client_id")) if kind == "sale" else None
     if client_id is not None and (previous is None or previous["client_id"] != client_id):
         get_row(db, "SELECT id FROM contacts WHERE id=? AND is_client=1 AND archived=0", (client_id,))
-    fields = {"occurred_on":day, "kind":kind, "client_id":client_id, "amount":value, "notes":notes.strip()}
+    perfume_id = data.get("perfume_id") if kind == "sale" else None
+    if perfume_id not in (None, ""):
+        perfume_id = integer(perfume_id)
+        get_row(db, "SELECT id FROM perfumes WHERE id=?", (perfume_id,))
+    else:
+        perfume_id = None
+    fields = {"occurred_on":day, "kind":kind, "client_id":client_id, "perfume_id":perfume_id, "amount":value, "notes":notes.strip()}
     if record_id is None:
         key = data.get("request_key")
         if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
