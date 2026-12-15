@@ -798,7 +798,7 @@ function filtered(key) {
 }
 
 const cell = (label,value,style = "") => `<td data-label="${label}" class="${style}">${value}</td>`;
-function table(key, items, movementActions = key === "movements" && section() === "movements") {
+function table(key, items, movementActions = key === "movements") {
   if (!items.length) {
     const messages = {articles:"Aggiungi il primo articolo di base.", perfumes:"Crea un profumo con la sua distinta base.",
       movements:"I movimenti confermati compariranno qui.", units:"Aggiungi un’unità di misura.", users:"Crea il primo utente.",
