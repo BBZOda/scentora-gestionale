@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -253,6 +253,15 @@ def migrate_schema(db):
         db.execute("ALTER TABLE movements ADD COLUMN description TEXT NOT NULL DEFAULT ''")
     if version < 25:
         db.execute("ALTER TABLE contacts ADD COLUMN is_client INTEGER NOT NULL DEFAULT 0 CHECK(is_client IN (0,1))")
+    if version < 26:
+        db.execute("""CREATE TABLE private_cash (
+            id INTEGER PRIMARY KEY, occurred_on TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('sale','withdrawal')),
+            client_id INTEGER REFERENCES contacts(id),
+            amount INTEGER NOT NULL CHECK(amount > 0),
+            notes TEXT NOT NULL DEFAULT '', request_key TEXT UNIQUE,
+            cancelled INTEGER NOT NULL DEFAULT 0 CHECK(cancelled IN (0,1)),
+            CHECK((kind='sale' AND client_id IS NOT NULL) OR (kind='withdrawal' AND client_id IS NULL)))""")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -394,6 +403,14 @@ def state(db, user):
         "recipes": rows(db, "SELECT * FROM recipes ORDER BY perfume,article"),
         "customers": rows(db, "SELECT * FROM contacts WHERE kind='customer' AND is_client=0 AND archived=0 ORDER BY name COLLATE NOCASE,id"),
         "clients": rows(db, "SELECT id,name,address,city,country,phone,archived,'client' AS kind FROM contacts WHERE kind='customer' AND is_client=1 AND archived=0 ORDER BY name COLLATE NOCASE,id"),
+        "private-sales": rows(db, """SELECT m.*,c.name AS name FROM private_cash m JOIN contacts c ON c.id=m.client_id
+            WHERE m.kind='sale' AND m.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
+        "cash": rows(db, """SELECT m.*,COALESCE(c.name,'Prelievo') AS name,
+            SUM(CASE WHEN m.kind='sale' THEN m.amount ELSE -m.amount END)
+            OVER (ORDER BY m.occurred_on,m.id ROWS UNBOUNDED PRECEDING) AS balance
+            FROM private_cash m LEFT JOIN contacts c ON c.id=m.client_id
+            WHERE m.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
+        "cash_balance": db.execute("SELECT COALESCE(SUM(CASE WHEN kind='sale' THEN amount ELSE -amount END),0) FROM private_cash WHERE cancelled=0").fetchone()[0],
         "suppliers": rows(db, "SELECT * FROM contacts WHERE kind='supplier' AND archived=0 ORDER BY name COLLATE NOCASE,id"),
         "accounting": rows(db, """SELECT m.id,m.occurred_on,m.description,m.amount,m.contact_id,c.name AS contact,
                                   c.kind,d.perfume_id,d.article_id,d.unit,d.unit_cost,d.quantity,d.notes,d.document_id,pd.number AS document_number
@@ -644,6 +661,42 @@ def unload_perfume(db, data, user):
     db.execute("""INSERT INTO movements(perfume,amount,actor,recipe,occurred_on,kind,notes,request_key,description)
                   VALUES (?,?,?,'[]',?,'unload',?,?,?)""",
                (perfume_id, quantity, user["name"], day, notes, key, description))
+
+
+
+def save_private_cash(db, data, kind):
+    record_id = data.get("id")
+    previous = None
+    if record_id is not None:
+        previous = get_row(db, "SELECT * FROM private_cash WHERE id=? AND cancelled=0 AND kind=?", (integer(record_id), kind))
+    day = movement_date(data.get("data"))
+    value = amount(data.get("amount"), positive=True)
+    if value % CENT:
+        raise Problem("Inserisci un importo con al massimo due decimali.")
+    notes = data.get("notes", "")
+    if not isinstance(notes, str) or len(notes) > 1000:
+        raise Problem("Le note possono contenere al massimo 1.000 caratteri.")
+    client_id = integer(data.get("client_id")) if kind == "sale" else None
+    if client_id is not None and (previous is None or previous["client_id"] != client_id):
+        get_row(db, "SELECT id FROM contacts WHERE id=? AND is_client=1 AND archived=0", (client_id,))
+    fields = {"occurred_on":day, "kind":kind, "client_id":client_id, "amount":value, "notes":notes.strip()}
+    if record_id is None:
+        key = data.get("request_key")
+        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
+            raise Problem("Riapri la maschera per registrare il movimento.")
+        existing = db.execute("SELECT * FROM private_cash WHERE request_key=?", (key,)).fetchone()
+        if existing:
+            if existing["cancelled"] or any(existing[k] != v for k,v in fields.items()):
+                raise Problem("Il movimento è già stato registrato.", "409 Conflict")
+            return
+        fields["request_key"] = key
+    replace_record(db, "private_cash", record_id, fields)
+
+
+def delete_private_cash(db, data):
+    record_id = integer(data.get("id"))
+    get_row(db, "SELECT id FROM private_cash WHERE id=?", (record_id,))
+    db.execute("UPDATE private_cash SET cancelled=1 WHERE id=?", (record_id,))
 
 
 def save_contact(db, data):
@@ -1130,6 +1183,9 @@ def api(env, path, method):
             movements = rows(db, """SELECT m.occurred_on,m.description,m.amount,d.notes FROM contact_movements m
                                    LEFT JOIN accounting_details d ON d.movement_id=m.id
                                    WHERE m.contact_id=? AND COALESCE(d.cancelled,0)=0 ORDER BY m.occurred_on DESC,m.id DESC""", (contact_id,))
+            movements += rows(db, """SELECT occurred_on,'Vendita privata' AS description,amount,notes
+                FROM private_cash WHERE client_id=? AND kind='sale' AND cancelled=0""", (contact_id,))
+            movements.sort(key=lambda row: row["occurred_on"], reverse=True)
             return {"movements": movements}, "200 OK", headers
         history = re.fullmatch(r"/api/articles/([1-9][0-9]{0,15})/history", path)
         if history and method == "GET":
@@ -1173,6 +1229,10 @@ def api(env, path, method):
             edit_movement(db, data)
         elif action == "cancel-movement":
             cancel_movement(db, data)
+        elif action in ("private-sale", "cash-withdrawal"):
+            save_private_cash(db, data, "sale" if action == "private-sale" else "withdrawal")
+        elif action == "delete-private-cash":
+            delete_private_cash(db, data)
         elif action == "contact":
             save_contact(db, data)
         elif action == "delete-contact":
