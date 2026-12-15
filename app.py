@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 28
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -264,6 +264,11 @@ def migrate_schema(db):
             CHECK((kind='sale' AND client_id IS NOT NULL) OR (kind='withdrawal' AND client_id IS NULL)))""")
     if version < 27:
         db.execute("ALTER TABLE private_cash ADD COLUMN perfume_id INTEGER REFERENCES perfumes(id)")
+    if version < 28:
+        db.execute("ALTER TABLE private_cash ADD COLUMN direction TEXT NOT NULL DEFAULT 'out' CHECK(direction IN ('in','out'))")
+        db.execute("ALTER TABLE private_cash ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+        db.execute("UPDATE private_cash SET direction='in' WHERE kind='sale'")
+        db.execute("UPDATE private_cash SET description='Prelievo' WHERE kind='withdrawal'")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -408,11 +413,11 @@ def state(db, user):
         "private-sales": rows(db, """SELECT m.*,c.name AS name,p.name AS perfume_name FROM private_cash m JOIN contacts c ON c.id=m.client_id LEFT JOIN perfumes p ON p.id=m.perfume_id
             WHERE m.kind='sale' AND m.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
         "cash": rows(db, """SELECT m.*,COALESCE(c.name,'Prelievo') AS name,
-            SUM(CASE WHEN m.kind='sale' THEN m.amount ELSE -m.amount END)
+            SUM(CASE WHEN m.direction='in' THEN m.amount ELSE -m.amount END)
             OVER (ORDER BY m.occurred_on,m.id ROWS UNBOUNDED PRECEDING) AS balance
             FROM private_cash m LEFT JOIN contacts c ON c.id=m.client_id
             WHERE m.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
-        "cash_balance": db.execute("SELECT COALESCE(SUM(CASE WHEN kind='sale' THEN amount ELSE -amount END),0) FROM private_cash WHERE cancelled=0").fetchone()[0],
+        "cash_balance": db.execute("SELECT COALESCE(SUM(CASE WHEN direction='in' THEN amount ELSE -amount END),0) FROM private_cash WHERE cancelled=0").fetchone()[0],
         "suppliers": rows(db, "SELECT * FROM contacts WHERE kind='supplier' AND archived=0 ORDER BY name COLLATE NOCASE,id"),
         "accounting": rows(db, """SELECT m.id,m.occurred_on,m.description,m.amount,m.contact_id,c.name AS contact,
                                   c.kind,d.perfume_id,d.article_id,d.unit,d.unit_cost,d.quantity,d.notes,d.document_id,pd.number AS document_number
@@ -687,7 +692,13 @@ def save_private_cash(db, data, kind):
         get_row(db, "SELECT id FROM perfumes WHERE id=?", (perfume_id,))
     else:
         perfume_id = None
-    fields = {"occurred_on":day, "kind":kind, "client_id":client_id, "perfume_id":perfume_id, "amount":value, "notes":notes.strip()}
+    direction = "in" if kind == "sale" else data.get("direction", "out")
+    if direction not in ("in", "out"):
+        raise Problem("Seleziona Entrata o Uscita.")
+    description = data.get("description", "")
+    if not isinstance(description, str) or len(description) > 200:
+        raise Problem("La descrizione può contenere al massimo 200 caratteri.")
+    fields = {"occurred_on":day, "kind":kind, "client_id":client_id, "perfume_id":perfume_id, "amount":value, "notes":notes.strip(), "direction":direction, "description":description.strip()}
     if record_id is None:
         key = data.get("request_key")
         if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
