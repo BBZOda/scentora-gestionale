@@ -785,7 +785,7 @@ function filtered(key) {
   const term = query.trim().toLocaleLowerCase("it");
   const matches = entries.filter(item => (!filterDate || item.occurred_on === filterDate) && [item.document_number,item.name,item.code,item.actor,item.city,item.country,item.phone,
     item.number,item.customer_name,item.customer_email,item.email,
-    item.contact,item.description,item.notes,
+    item.contact,item.description,item.notes,item.perfume_name,
     key === "articles" ? state.suppliers.find(supplier => supplier.id === item.supplier_id)?.name : undefined].some(value =>
     String(value ?? "").toLocaleLowerCase("it").includes(term)));
   if (key === "articles" && articlePerfumeOrder) {
@@ -821,7 +821,7 @@ function table(key, items, movementActions = key === "movements") {
     articles:["Codice","Descrizione Articolo","Profumo NOSED","Unità","Costo unitario Imponibile","Giacenza","Valore Imponibile","Azioni","Fornitore"],
     perfumes:["Profumo","Unità","Costo distinta Imponibile","Prezzo vendita IVATO","Giacenza","Azioni"],
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Note",...(movementActions ? ["Azioni"] : [])],
-    "private-sales":["Data","Cliente","Importo","Note","Azioni"],
+    "private-sales":["Data","Cliente","Profumo","Importo","Note","Azioni"],
     cash:["Data","Movimento","Cliente","Entrata","Prelievo","Saldo progressivo","Note","Azioni"],
     clients:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     customers:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
@@ -886,7 +886,7 @@ function table(key, items, movementActions = key === "movements") {
       case "cash": {
         const action = item.kind === "sale" ? "private-sale" : "cash-withdrawal";
         const actions = button("Modifica",action+":"+item.id,"inline recipe-button") + button("Elimina","confirm-private-cash:"+item.id,"inline article-delete");
-        if (key === "private-sales") return cell("Data",shortDate(item.occurred_on)) + cell("Cliente",escape(item.name)) + cell("Importo",euro(item.amount),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
+        if (key === "private-sales") return cell("Data",shortDate(item.occurred_on)) + cell("Cliente",escape(item.name)) + cell("Profumo",escape(item.perfume_name || "—")) + cell("Importo",euro(item.amount),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
         return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.kind === "sale" ? "Vendita privata" : "Prelievo") + cell("Cliente",item.kind === "sale" ? escape(item.name) : "—") + cell("Entrata",item.kind === "sale" ? euro(item.amount) : "—","numeric") + cell("Prelievo",item.kind === "withdrawal" ? euro(item.amount) : "—","numeric") + cell("Saldo progressivo",euro(item.balance),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
       }
       case "clients":
@@ -1112,6 +1112,7 @@ function modal(action,id,keepEquivalences = false) {
       if (item?.client_id && !clients.some(c=>c.id===item.client_id)) clients.push({id:item.client_id,name:item.name});
       fields = `<div class="form-grid">${input("Data","data",item?.occurred_on || today.format(new Date()),'type="date" required')}
         ${sale ? select("Cliente","client_id",options(clients,item?.client_id)+'<option value="__create_client__">+ CREA CLIENTE</option>') : input("Tipo","display_kind","PRELIEVO","readonly")}
+        ${sale ? select("Profumo","perfume_id",options(state.perfumes,item?.perfume_id),false) : ""}
         ${input("Importo (€)","amount",item ? item.amount / scale : "",'inputmode="decimal" required maxlength="22"')}</div>
         <label class="notes-field">Note<textarea name="notes" rows="3" maxlength="1000">${escape(item?.notes)}</textarea></label>`;
       break;
@@ -1478,7 +1479,7 @@ function formData(form) {
     data.supplier_id = data.supplier_id ? Number(data.supplier_id) : null;
   }
   if (action === "produce" || action === "unload") data.id = Number(data.perfume);
-  if (action === "private-sale" || action === "cash-withdrawal") { data.client_id = data.client_id ? Number(data.client_id) : null; data.request_key = form.dataset.requestKey; }
+  if (action === "private-sale" || action === "cash-withdrawal") { data.perfume_id = data.perfume_id ? Number(data.perfume_id) : null; data.client_id = data.client_id ? Number(data.client_id) : null; data.request_key = form.dataset.requestKey; }
   if (action === "unload") data.request_key = form.dataset.requestKey;
   if (action === "equipment-list") {
     return {
