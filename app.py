@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -251,6 +251,8 @@ def migrate_schema(db):
         db.execute("CREATE TABLE perfume_cards (perfume_id INTEGER PRIMARY KEY REFERENCES perfumes(id), contents TEXT NOT NULL)")
     if version < 24:
         db.execute("ALTER TABLE movements ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+    if version < 25:
+        db.execute("ALTER TABLE contacts ADD COLUMN is_client INTEGER NOT NULL DEFAULT 0 CHECK(is_client IN (0,1))")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -390,7 +392,8 @@ def state(db, user):
         "perfume_cards": rows(db, "SELECT perfume_id,contents FROM perfume_cards"),
         "perfumes": rows(db, "SELECT p.*,EXISTS(SELECT 1 FROM perfume_photos f WHERE f.perfume_id=p.id) AS has_photo FROM perfumes p ORDER BY p.name COLLATE NOCASE"),
         "recipes": rows(db, "SELECT * FROM recipes ORDER BY perfume,article"),
-        "customers": rows(db, "SELECT * FROM contacts WHERE kind='customer' AND archived=0 ORDER BY name COLLATE NOCASE,id"),
+        "customers": rows(db, "SELECT * FROM contacts WHERE kind='customer' AND is_client=0 AND archived=0 ORDER BY name COLLATE NOCASE,id"),
+        "clients": rows(db, "SELECT id,name,address,city,country,phone,archived,'client' AS kind FROM contacts WHERE kind='customer' AND is_client=1 AND archived=0 ORDER BY name COLLATE NOCASE,id"),
         "suppliers": rows(db, "SELECT * FROM contacts WHERE kind='supplier' AND archived=0 ORDER BY name COLLATE NOCASE,id"),
         "accounting": rows(db, """SELECT m.id,m.occurred_on,m.description,m.amount,m.contact_id,c.name AS contact,
                                   c.kind,d.perfume_id,d.article_id,d.unit,d.unit_cost,d.quantity,d.notes,d.document_id,pd.number AS document_number
@@ -645,12 +648,15 @@ def unload_perfume(db, data, user):
 
 def save_contact(db, data):
     kind = data.get("kind")
+    is_client = kind == "client"
+    if is_client:
+        kind = "customer"
     if kind not in ("customer", "supplier"):
         raise Problem("Seleziona un tipo di anagrafica valido.")
     contact_id = data.get("id")
     if contact_id is not None:
         get_row(db, "SELECT id FROM contacts WHERE id=? AND kind=? AND archived=0", (integer(contact_id), kind))
-    fields = {"kind": kind, "name": field(data, "nome")}
+    fields = {"kind": kind, "is_client": int(is_client), "name": field(data, "nome")}
     for key, label, limit in (("address", "indirizzo", 200), ("city", "città", 100),
                               ("phone", "telefono", 48), ("country", "nazione", 100)):
         value = data.get(label, "")
