@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -249,6 +249,8 @@ def migrate_schema(db):
         db.execute("INSERT INTO vat_codes(rate) SELECT vat_rate FROM articles UNION SELECT vat_rate FROM equipment EXCEPT SELECT rate FROM vat_codes")
     if version < 23:
         db.execute("CREATE TABLE perfume_cards (perfume_id INTEGER PRIMARY KEY REFERENCES perfumes(id), contents TEXT NOT NULL)")
+    if version < 24:
+        db.execute("ALTER TABLE movements ADD COLUMN description TEXT NOT NULL DEFAULT ''")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -410,7 +412,7 @@ def state(db, user):
                                  WHERE EXISTS (SELECT 1 FROM accounting_details
                                                WHERE document_id=pd.id AND cancelled=0)
                                  ORDER BY pd.occurred_on DESC,c.name COLLATE NOCASE,pd.number_key"""),
-        "movements": rows(db, """SELECT m.id,p.name,m.amount,m.created,m.actor,m.occurred_on,m.kind,m.notes
+        "movements": rows(db, """SELECT m.id,p.name,m.amount,m.created,m.actor,m.occurred_on,m.kind,m.notes,m.description
                                  FROM movements m JOIN perfumes p ON p.id=m.perfume
                                  WHERE m.cancelled=0 ORDER BY m.id DESC LIMIT 100"""),
         "users": rows(db, "SELECT id,name,role,active FROM users ORDER BY name COLLATE NOCASE")
@@ -523,7 +525,15 @@ def movement_date(value):
     raise Problem("Inserisci una data valida.")
 
 
+def movement_description(data):
+    description = data.get("description", "")
+    if not isinstance(description, str) or len(description) > 200:
+        raise Problem("La descrizione può contenere al massimo 200 caratteri.")
+    return description.strip()
+
+
 def produce(db, data, user):
+    description = movement_description(data)
     day = movement_date(data["data"]) if "data" in data else None
     perfume_id = integer(data.get("id"))
     perfume = get_row(db, "SELECT * FROM perfumes WHERE id=?", (perfume_id,))
@@ -547,8 +557,8 @@ def produce(db, data, user):
     db.executemany("UPDATE articles SET stock=stock-? WHERE id=?",
                    ((line["required"], line["id"]) for line in recipe))
     db.execute("UPDATE perfumes SET stock=stock+? WHERE id=?", (quantity, perfume_id))
-    db.execute("INSERT INTO movements(perfume,amount,actor,recipe,occurred_on) VALUES (?,?,?,?,?)",
-               (perfume_id, quantity, user["name"], json.dumps(recipe), day))
+    db.execute("INSERT INTO movements(perfume,amount,actor,recipe,occurred_on,description) VALUES (?,?,?,?,?,?)",
+               (perfume_id, quantity, user["name"], json.dumps(recipe), day, description))
 
 
 def change_movement_quantity(db, movement, quantity):
@@ -590,6 +600,7 @@ def cancel_movement(db, data):
 
 
 def edit_movement(db, data):
+    description = movement_description(data)
     movement = get_row(db, "SELECT * FROM movements WHERE id=?", (integer(data.get("id")),))
     if movement["cancelled"]:
         raise Problem("Il movimento è già stato eliminato.", "409 Conflict")
@@ -599,11 +610,12 @@ def edit_movement(db, data):
     if not isinstance(notes, str) or len(notes) > 1000:
         raise Problem("Le note possono contenere al massimo 1.000 caratteri.")
     recipe = change_movement_quantity(db, movement, quantity)
-    db.execute("UPDATE movements SET amount=?,recipe=?,occurred_on=?,notes=? WHERE id=?",
-               (quantity, recipe, day, notes.strip(), movement["id"]))
+    db.execute("UPDATE movements SET amount=?,recipe=?,occurred_on=?,notes=?,description=? WHERE id=?",
+               (quantity, recipe, day, notes.strip(), description, movement["id"]))
 
 
 def unload_perfume(db, data, user):
+    description = movement_description(data)
     perfume_id = integer(data.get("id"))
     day = movement_date(data.get("data"))
     quantity = amount(data.get("amount"), positive=True)
@@ -614,10 +626,10 @@ def unload_perfume(db, data, user):
     key = data.get("request_key")
     if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
         raise Problem("Riapri la maschera per registrare lo scarico.")
-    previous = db.execute("""SELECT perfume,amount,occurred_on,notes FROM movements
+    previous = db.execute("""SELECT perfume,amount,occurred_on,notes,description FROM movements
                              WHERE request_key=?""", (key,)).fetchone()
     if previous:
-        if tuple(previous) != (perfume_id, quantity, day, notes):
+        if tuple(previous) != (perfume_id, quantity, day, notes, description):
             raise Problem("Lo scarico è già stato registrato. Riapri la maschera per inserirne un altro.",
                           "409 Conflict")
         return
@@ -626,9 +638,9 @@ def unload_perfume(db, data, user):
     if quantity > perfume["stock"]:
         raise Problem(f"Giacenza insufficiente per {perfume['name']}.")
     db.execute("UPDATE perfumes SET stock=stock-? WHERE id=?", (quantity, perfume_id))
-    db.execute("""INSERT INTO movements(perfume,amount,actor,recipe,occurred_on,kind,notes,request_key)
-                  VALUES (?,?,?,'[]',?,'unload',?,?)""",
-               (perfume_id, quantity, user["name"], day, notes, key))
+    db.execute("""INSERT INTO movements(perfume,amount,actor,recipe,occurred_on,kind,notes,request_key,description)
+                  VALUES (?,?,?,'[]',?,'unload',?,?,?)""",
+               (perfume_id, quantity, user["name"], day, notes, key, description))
 
 
 def save_contact(db, data):
