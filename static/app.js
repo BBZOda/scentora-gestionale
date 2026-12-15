@@ -11,6 +11,8 @@ const sections = {
   movements: ["Produzione", "clock"],
   customers: ["Apporto Soci", "users"],
   clients: ["Clienti", "users"],
+  "private-sales": ["Vendita privata", "wallet"],
+  cash: ["Cassa Cash", "wallet"],
   suppliers: ["Fornitori", "box"],
   receipts: ["Incassi", "wallet"],
   "ecommerce-sales": ["Vendite E-commerce", "wallet"],
@@ -185,6 +187,8 @@ const settings = {
   perfumes: ["Consulta il catalogo e configura le distinte base.", "Nuovo profumo", "perfume", "Cerca un profumo"],
   movements: ["Consulta gli ultimi 100 carichi e scarichi di profumi.", "Carica profumo", "produce", "Cerca per profumo, operatore o note"],
   customers: ["Consulta le anagrafiche e i movimenti di incasso.", "Nuovo cliente", "customer", "Cerca per nome, città o telefono"],
+  "private-sales": ["Registra le vendite private e i relativi incassi Cash.", "Nuova vendita", "private-sale", "Cerca per cliente o note"],
+  cash: ["Incassi delle vendite private e prelievi.", "Nuovo Movimento", "cash-withdrawal", "Cerca per cliente o note"],
   clients: ["Gestisci le anagrafiche clienti.", "Nuovo cliente", "client", "Cerca per nome, città o telefono"],
   suppliers: ["Consulta le anagrafiche e i movimenti di spesa.", "Nuovo fornitore", "supplier", "Cerca per nome, città, nazione o telefono"],
   receipts: ["Registra gli incassi dei clienti.", "Nuovo incasso", "receipt", "Cerca per cliente, profumo o note"],
@@ -756,6 +760,7 @@ function listing(key) {
     ${button("STAMPA","print-page","recipe-button")}
     ${canCreate && key !== "users" && key !== "movements" ? button(label,action,"primary","plus") : ""}
     ${key === "purchases" ? button("Acquisto a lista","purchase-list","recipe-button","plus") : ""}</div></div>
+    ${key === "cash" ? `<div class="equipment-total"><span>Saldo Cassa Cash</span><strong>${euro(state.cash_balance)}</strong></div>` : ""}
     ${key === "users" ? usersTabs(key) : ""}
     ${accountingSection(key) ? `<nav class="accounting-nav" aria-label="Gestione Contabilità">${["purchases","receipts"].map(tab =>
       `<a href="#${tab}" ${tab === key ? 'aria-current="page"' : ""}>${tab === "receipts" ? "Incasso/Apporto Socio" : sections[tab][0]}</a>`).join("")}</nav>` : ""}
@@ -804,6 +809,7 @@ function table(key, items, movementActions = key === "movements") {
   if (!items.length) {
     const messages = {articles:"Aggiungi il primo articolo di base.", perfumes:"Crea un profumo con la sua distinta base.",
       movements:"I movimenti confermati compariranno qui.", units:"Aggiungi un’unità di misura.", users:"Crea il primo utente.",
+      "private-sales":"Registra la prima vendita privata.", cash:"Nessun movimento di cassa.",
       clients:"Aggiungi il primo cliente.", customers:"Aggiungi il primo cliente.", suppliers:"Aggiungi il primo fornitore.",
       "ecommerce-sales":"Gli ordini compariranno qui dopo l’importazione da Shopify.",
       "ecommerce-customers":"I clienti compariranno qui insieme agli ordini importati da Shopify.",
@@ -815,6 +821,8 @@ function table(key, items, movementActions = key === "movements") {
     articles:["Codice","Descrizione Articolo","Profumo NOSED","Unità","Costo unitario Imponibile","Giacenza","Valore Imponibile","Azioni","Fornitore"],
     perfumes:["Profumo","Unità","Costo distinta Imponibile","Prezzo vendita IVATO","Giacenza","Azioni"],
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Note",...(movementActions ? ["Azioni"] : [])],
+    "private-sales":["Data","Cliente","Importo","Note","Azioni"],
+    cash:["Data","Movimento","Cliente","Entrata","Prelievo","Saldo progressivo","Note","Azioni"],
     clients:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     customers:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     suppliers:["Nome","Indirizzo","Città","Nazione","Telefono","Contabile","Azioni"],
@@ -874,6 +882,13 @@ function table(key, items, movementActions = key === "movements") {
         return cell("Codice IVA",`<strong>${escape(item.name)}</strong>`) + cell("Azioni",state.user.role === "admin" ? button("Modifica",`vat-code:${item.id}`,"inline") + button("Elimina",`delete-vat-code:${item.id}`,"inline") : "—");
       case "units":
         return cell("Unità di misura",`<strong>${name}</strong>`);
+      case "private-sales":
+      case "cash": {
+        const action = item.kind === "sale" ? "private-sale" : "cash-withdrawal";
+        const actions = button("Modifica",action+":"+item.id,"inline recipe-button") + button("Elimina","confirm-private-cash:"+item.id,"inline article-delete");
+        if (key === "private-sales") return cell("Data",shortDate(item.occurred_on)) + cell("Cliente",escape(item.name)) + cell("Importo",euro(item.amount),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
+        return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.kind === "sale" ? "Vendita privata" : "Prelievo") + cell("Cliente",item.kind === "sale" ? escape(item.name) : "—") + cell("Entrata",item.kind === "sale" ? euro(item.amount) : "—","numeric") + cell("Prelievo",item.kind === "withdrawal" ? euro(item.amount) : "—","numeric") + cell("Saldo progressivo",euro(item.balance),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
+      }
       case "clients":
       case "customers":
       case "suppliers":
@@ -1006,6 +1021,7 @@ function modal(action,id,keepEquivalences = false) {
   const item = id ? ({
     "vat-code":state.vat_codes, "delete-vat-code":state.vat_codes,
     equipment:state.equipment, "delete-equipment":state.equipment,
+    "private-sale":state["private-sales"], "cash-withdrawal":state.cash,
     article:state.articles, stock:state.articles, perfume:state.perfumes,
     "perfume-card":state.perfumes, produce:state.perfumes, user:state.users, client:state.clients, customer:state.customers, supplier:state.suppliers,
   }[action] || []).find(record => record.id === id) : undefined;
@@ -1088,6 +1104,18 @@ function modal(action,id,keepEquivalences = false) {
       title = "Nuova unità di misura";
       fields = input("Unità di misura","unità","","required maxlength=24");
       break;
+    case "private-sale":
+    case "cash-withdrawal": {
+      const sale = action === "private-sale";
+      title = sale ? (item ? "Modifica vendita privata" : "Nuova vendita privata") : (item ? "Modifica prelievo" : "Nuovo movimento Cassa Cash");
+      const clients = [...state.clients];
+      if (item?.client_id && !clients.some(c=>c.id===item.client_id)) clients.push({id:item.client_id,name:item.name});
+      fields = `<div class="form-grid">${input("Data","data",item?.occurred_on || today.format(new Date()),'type="date" required')}
+        ${sale ? select("Cliente","client_id",options(clients,item?.client_id)+'<option value="__create_client__">+ CREA CLIENTE</option>') : input("Tipo","display_kind","PRELIEVO","readonly")}
+        ${input("Importo (€)","amount",item ? item.amount / scale : "",'inputmode="decimal" required maxlength="22"')}</div>
+        <label class="notes-field">Note<textarea name="notes" rows="3" maxlength="1000">${escape(item?.notes)}</textarea></label>`;
+      break;
+    }
     case "client":
     case "customer":
     case "supplier":
@@ -1219,7 +1247,7 @@ function modal(action,id,keepEquivalences = false) {
         ${table("equivalents",state.equivalents ?? [])}
       </aside>`;
   }
-  if (action === "receipt" || action === "purchase" || action === "edit-purchase" || action === "purchase-list" || action === "equipment-list" || action === "unload") {
+  if (action === "receipt" || action === "purchase" || action === "edit-purchase" || action === "purchase-list" || action === "equipment-list" || action === "unload" || action === "private-sale" || action === "cash-withdrawal") {
     dialog.querySelector("form").dataset.requestKey = crypto.randomUUID();
   }
   if (action === "perfume") {
@@ -1450,6 +1478,7 @@ function formData(form) {
     data.supplier_id = data.supplier_id ? Number(data.supplier_id) : null;
   }
   if (action === "produce" || action === "unload") data.id = Number(data.perfume);
+  if (action === "private-sale" || action === "cash-withdrawal") { data.client_id = data.client_id ? Number(data.client_id) : null; data.request_key = form.dataset.requestKey; }
   if (action === "unload") data.request_key = form.dataset.requestKey;
   if (action === "equipment-list") {
     return {
@@ -1588,6 +1617,7 @@ document.addEventListener("submit", async event => {
     await request(data.kind ? "contact" : action, data);
     if (dialog.open) dialog.close();
     await refresh();
+    if (action === "client" && privateSaleDraft) restorePrivateSale(true);
     if (action === "supplier" && supplierPurchaseDraft) restoreSupplierPurchase(true);
     if(action === "perfume-card") viewPerfumeCard(data.id);
     const messages = {
@@ -1671,7 +1701,7 @@ document.addEventListener("click", async event => {
     document.querySelector("#sidebar").classList.toggle("open", navOpen);
     control.setAttribute("aria-expanded",navOpen);
     control.innerHTML = icon(navOpen ? "close" : "menu");
-  } else if (action === "close") { if (supplierPurchaseDraft) restoreSupplierPurchase(false); else dialog.close(); }
+  } else if (action === "close") { if (privateSaleDraft) restorePrivateSale(false); else if (supplierPurchaseDraft) restoreSupplierPurchase(false); else dialog.close(); }
   else if (action === "open-archives" && section() === "archives") openArchives();
   else if (action === "open-equipment-list") {
     const draft = new FormData(dialog.querySelector('form[data-form="equipment"]'));
@@ -1742,6 +1772,12 @@ document.addEventListener("click", async event => {
     if (!picker.hidden) picker.querySelector("select")?.focus();
   }
   else if (action === "confirm-article-delete") confirmArticleDelete(Number(id));
+  else if (action === "confirm-private-cash") {
+    const item = state.cash.find(row=>row.id===Number(id));
+    if (!item) return;
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare il movimento?</h2></div><form data-form="delete-private-cash" data-id="${item.id}"><div class="dialog-content"><p>${item.kind === "sale" ? "Vendita privata · "+escape(item.name) : "Prelievo"} · ${euro(item.amount)}</p><p>Il saldo della Cassa Cash sarà ricalcolato automaticamente.</p><p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}<button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
+    if (!dialog.open) dialog.showModal();
+  }
   else if (action === "confirm-client-delete") confirmContactDelete("client",Number(id));
   else if (action === "confirm-customer-delete") confirmContactDelete("customer",Number(id));
   else if (action === "confirm-supplier-delete") confirmContactDelete("supplier",Number(id));
@@ -1851,3 +1887,22 @@ document.addEventListener("change", event => {
   modal("supplier");
 });
 dialog.addEventListener("cancel", event => { if (supplierPurchaseDraft) {event.preventDefault();restoreSupplierPurchase(false);} });
+
+let privateSaleDraft = null;
+function restorePrivateSale(created) {
+  const draft = privateSaleDraft;
+  if (!draft) return;
+  privateSaleDraft = null;
+  dialog.innerHTML = draft.html;
+  [...dialog.querySelectorAll("input,select,textarea")].forEach((field,index)=>field.value=draft.values[index]);
+  const client = created ? state.clients.find(item=>!draft.ids.includes(item.id)) : null;
+  dialog.querySelector('select[name="client_id"]').innerHTML = options(state.clients,client?.id) + '<option value="__create_client__">+ CREA CLIENTE</option>';
+  if (!dialog.open) dialog.showModal();
+}
+document.addEventListener("change",event=>{
+  const field=event.target;
+  if (!(field instanceof HTMLSelectElement) || field.name!=="client_id" || field.value!=="__create_client__") return;
+  privateSaleDraft={html:dialog.innerHTML,values:[...dialog.querySelectorAll("input,select,textarea")].map(f=>f.value),ids:state.clients.map(c=>c.id)};
+  modal("client");
+});
+dialog.addEventListener("cancel",event=>{if(privateSaleDraft){event.preventDefault();restorePrivateSale(false);}});
