@@ -564,3 +564,27 @@ table[aria-label="Produzione"] .purchase-actions { justify-content: center; flex
 /* Allinea il titolo Azioni ai pulsanti della produzione. */
 table[aria-label="Produzione"] th:last-child { text-align: center; }
 table[aria-label="Produzione"] td[data-label="Valore a Costo Profumo"] { white-space: nowrap; }
+
+/* Compatta il catalogo e lascia spazio alla valorizzazione delle giacenze. */
+@media (min-width: 761px) {
+  table[aria-label="Profumi"] { table-layout: fixed; width: 100%; }
+  table[aria-label="Profumi"] :is(th,td) { padding-inline: 10px; }
+  table[aria-label="Profumi"] th:nth-child(1) { width: 26%; }
+  table[aria-label="Profumi"] th:nth-child(2) { width: 5%; }
+  table[aria-label="Profumi"] th:nth-child(3) { width: 12%; }
+  table[aria-label="Profumi"] th:nth-child(4) { width: 12%; }
+  table[aria-label="Profumi"] th:nth-child(5) { width: 7%; }
+  table[aria-label="Profumi"] th:nth-child(6) { width: 13%; }
+  table[aria-label="Profumi"] th:nth-child(7) { width: 25%; }
+  table[aria-label="Profumi"] :is(th,td):nth-child(2),
+  table[aria-label="Profumi"] :is(th,td):nth-child(3) { padding-inline: 10px; text-align: center; }
+  table[aria-label="Profumi"] .perfume-unit-offset { transform: none; }
+  table[aria-label="Profumi"] .perfume-name-cell { gap: 8px; }
+  table[aria-label="Profumi"] .perfume-card-short { margin-left: 6px; }
+  table[aria-label="Profumi"] .row-actions { white-space: normal; }
+  table[aria-label="Profumi"] .row-actions .button { padding-inline: 8px; }
+}
+.perfume-stock-totals { display: flex; flex-wrap: wrap; gap: 12px; margin-block: 18px; }
+.perfume-stock-totals > div { background: #f8f3eb; color: var(--ink); border-radius: 10px; padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
+.perfume-stock-totals strong { font-size: 20px; white-space: nowrap; }
+.perfume-stock-totals small { flex-basis: 100%; }
