@@ -748,6 +748,48 @@ def unload_perfume(db, data, user):
 
 
 
+def unload_list(db, data, user):
+    day = movement_date(data.get("data"))
+    description = movement_description(data)
+    notes = data.get("note", "")
+    if not isinstance(notes, str) or len(notes) > 1000:
+        raise Problem("Le note possono contenere al massimo 1.000 caratteri.")
+    lines = data.get("lines")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 50:
+        raise Problem("Inserisci da 1 a 50 righe di scarico.")
+    key = data.get("request_key")
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
+        raise Problem("Riapri la maschera per registrare lo scarico a lista.")
+    normalized = []
+    for index, line in enumerate(lines, 1):
+        if not isinstance(line, dict):
+            raise Problem(f"Riga {index}: dati non validi.")
+        normalized.append({"id": integer(line.get("perfume")), "amount": amount(line.get("amount"), positive=True)})
+    batch_key = "unload:" + key
+    payload = json.dumps([day, description, notes.strip(), normalized], sort_keys=True)
+    previous = db.execute("SELECT payload FROM production_batches WHERE request_key=?", (batch_key,)).fetchone()
+    if previous:
+        if previous["payload"] != payload:
+            raise Problem("La lista è già stata registrata. Riapri la maschera per un nuovo scarico.", "409 Conflict")
+        return
+    db.execute("SAVEPOINT unload_list")
+    try:
+        for index, line in enumerate(normalized, 1):
+            try:
+                row_key = hashlib.sha256(f"{batch_key}:{index}".encode()).hexdigest()[:36]
+                unload_perfume(db, {"id": line["id"], "amount": str(Decimal(line["amount"]) / SCALE),
+                                   "data": day, "description": description, "note": notes.strip(),
+                                   "request_key": row_key}, user)
+            except Problem as error:
+                raise Problem(f"Riga {index}: {error}", error.status) from error
+        db.execute("INSERT INTO production_batches VALUES (?,?)", (batch_key, payload))
+        db.execute("RELEASE unload_list")
+    except Exception:
+        db.execute("ROLLBACK TO unload_list")
+        db.execute("RELEASE unload_list")
+        raise
+
+
 def save_private_cash(db, data, kind):
     record_id = data.get("id")
     previous = None
@@ -1338,6 +1380,8 @@ def api(env, path, method):
             produce(db, data, user)
         elif action == "produce-list":
             produce_list(db, data, user)
+        elif action == "unload-list":
+            unload_list(db, data, user)
         elif action == "unload":
             unload_perfume(db, data, user)
         elif action == "edit-movement":
