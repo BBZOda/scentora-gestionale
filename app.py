@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 33
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -289,6 +289,8 @@ def migrate_schema(db):
                 db.execute(statement)
     if version < 32:
         db.execute("ALTER TABLE movements ADD COLUMN return_components INTEGER NOT NULL DEFAULT 0 CHECK(return_components IN (0,1))")
+    if version < 33:
+        db.execute("CREATE TABLE private_sale_batches (request_key TEXT PRIMARY KEY, payload TEXT NOT NULL)")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -895,6 +897,50 @@ def save_private_cash(db, data, kind):
     replace_record(db, "private_cash", record_id, fields)
 
 
+def save_private_sale_list(db, data):
+    key = data.get("request_key")
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
+        raise Problem("Riapri la maschera per registrare la vendita a lista.")
+    lines = data.get("lines")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 50:
+        raise Problem("Inserisci da 1 a 50 righe di vendita.")
+    day = movement_date(data.get("data"))
+    client_id = integer(data.get("client_id"))
+    notes = data.get("notes", "")
+    if not isinstance(notes, str) or len(notes) > 1000:
+        raise Problem("Le note possono contenere al massimo 1.000 caratteri.")
+    normalized = []
+    for index, line in enumerate(lines, 1):
+        if not isinstance(line, dict):
+            raise Problem(f"Riga {index}: dati non validi.")
+        pid = integer(line.get("perfume_id"))
+        value = amount(line.get("amount"), positive=True)
+        if value % CENT:
+            raise Problem(f"Riga {index}: inserisci l’importo con al massimo due decimali.")
+        normalized.append({"perfume_id": pid, "amount": str(Decimal(value) / SCALE)})
+    payload = json.dumps([day, client_id, notes.strip(), normalized], sort_keys=True)
+    previous = db.execute("SELECT payload FROM private_sale_batches WHERE request_key=?", (key,)).fetchone()
+    if previous:
+        if previous["payload"] != payload:
+            raise Problem("La lista è già stata registrata. Riapri la maschera per una nuova vendita.", "409 Conflict")
+        return
+    db.execute("SAVEPOINT private_sale_list")
+    try:
+        for index, line in enumerate(normalized, 1):
+            row_key = hashlib.sha256(f"private-sale-list:{key}:{index}".encode()).hexdigest()[:36]
+            try:
+                save_private_cash(db, {"request_key": row_key, "data": day, "client_id": client_id,
+                                      "notes": notes.strip(), **line}, "sale")
+            except Problem as error:
+                raise Problem(f"Riga {index}: {error}", error.status) from error
+        db.execute("INSERT INTO private_sale_batches VALUES (?,?)", (key,payload))
+        db.execute("RELEASE private_sale_list")
+    except Exception:
+        db.execute("ROLLBACK TO private_sale_list")
+        db.execute("RELEASE private_sale_list")
+        raise
+
+
 def delete_private_cash(db, data):
     record_id = integer(data.get("id"))
     get_row(db, "SELECT id FROM private_cash WHERE id=?", (record_id,))
@@ -1455,6 +1501,8 @@ def api(env, path, method):
             edit_movement(db, data)
         elif action == "cancel-movement":
             cancel_movement(db, data)
+        elif action == "private-sale-list":
+            save_private_sale_list(db, data)
         elif action in ("private-sale", "cash-withdrawal"):
             save_private_cash(db, data, "sale" if action == "private-sale" else "withdrawal")
         elif action == "delete-private-cash":
