@@ -415,6 +415,26 @@ if not any(str(item.get("code", "")).strip().upper() == "N71" for item in EQUIVA
 EQUIVALENCES.sort(key=lambda item: item.get("name", "").casefold())
 
 
+def production_movements(db):
+    movements = rows(db, """SELECT m.id,m.perfume,p.name,m.amount,m.created,m.actor,m.occurred_on,
+                                  m.kind,m.notes,m.description,m.recipe
+                           FROM movements m JOIN perfumes p ON p.id=m.perfume
+                           WHERE m.cancelled=0 ORDER BY m.id DESC LIMIT 100""")
+    for movement in movements:
+        if movement["kind"] == "load":
+            recipe = json.loads(movement["recipe"])
+            numerator = sum(line["cost"] * line["required"] for line in recipe)
+            divisor = SCALE
+        else:
+            recipe = rows(db, """SELECT a.cost,r.amount FROM recipes r JOIN articles a ON a.id=r.article
+                                 WHERE r.perfume=?""", (movement["perfume"],))
+            numerator = sum(line["cost"] * line["amount"] for line in recipe) * movement["amount"]
+            divisor = SCALE * SCALE
+        movement["cost_value"] = ((numerator + divisor * CENT // 2) // (divisor * CENT)) * CENT
+        del movement["recipe"]
+    return movements
+
+
 def state(db, user):
     return {
         "user": dict(user),
@@ -458,9 +478,7 @@ def state(db, user):
                                  WHERE EXISTS (SELECT 1 FROM accounting_details
                                                WHERE document_id=pd.id AND cancelled=0)
                                  ORDER BY pd.occurred_on DESC,c.name COLLATE NOCASE,pd.number_key"""),
-        "movements": rows(db, """SELECT m.id,p.name,m.amount,m.created,m.actor,m.occurred_on,m.kind,m.notes,m.description
-                                 FROM movements m JOIN perfumes p ON p.id=m.perfume
-                                 WHERE m.cancelled=0 ORDER BY m.id DESC LIMIT 100"""),
+        "movements": production_movements(db),
         "users": rows(db, "SELECT id,name,role,active FROM users ORDER BY name COLLATE NOCASE")
         if user["role"] == "admin" else [],
     }
