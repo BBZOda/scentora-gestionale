@@ -981,7 +981,7 @@ def record_accounting(db, data, kind, old=None, reuse_document=False):
         description = f"{article['code']} · {article['name']}" if article["code"] else article["name"]
         unit = old["unit"] if same_article else article["unit_name"]
         unit_cost = old["unit_cost"] if same_article else article["cost"]
-        if old is not None and "purchase_cost" in data:
+        if "purchase_cost" in data:
             unit_cost = amount(data["purchase_cost"], positive=True)
             if not same_article and integer(data.get("unit")) != article["unit"]:
                 raise Problem("L’unità è cambiata. Aggiorna la pagina e riprova.", "409 Conflict")
