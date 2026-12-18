@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -274,6 +274,8 @@ def migrate_schema(db):
             id INTEGER PRIMARY KEY, occurred_on TEXT NOT NULL, subject TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
             archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)))""")
+    if version < 30:
+        db.execute("CREATE TABLE production_batches (request_key TEXT PRIMARY KEY, payload TEXT NOT NULL)")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -592,6 +594,46 @@ def produce(db, data, user):
     db.execute("UPDATE perfumes SET stock=stock+? WHERE id=?", (quantity, perfume_id))
     db.execute("INSERT INTO movements(perfume,amount,actor,recipe,occurred_on,description) VALUES (?,?,?,?,?,?)",
                (perfume_id, quantity, user["name"], json.dumps(recipe), day, description))
+
+
+def produce_list(db, data, user):
+    day = movement_date(data.get("data"))
+    description = movement_description(data)
+    notes = data.get("note", "")
+    if not isinstance(notes, str) or len(notes) > 1000:
+        raise Problem("Le note possono contenere al massimo 1.000 caratteri.")
+    lines = data.get("lines")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 50:
+        raise Problem("Inserisci da 1 a 50 righe di carico.")
+    key = data.get("request_key")
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
+        raise Problem("Riapri la maschera per registrare il carico a lista.")
+    normalized = []
+    for index, line in enumerate(lines, 1):
+        if not isinstance(line, dict):
+            raise Problem(f"Riga {index}: dati non validi.")
+        normalized.append({"id": integer(line.get("perfume")), "amount": amount(line.get("amount"), positive=True)})
+    payload = json.dumps([day, description, notes.strip(), normalized], sort_keys=True)
+    previous = db.execute("SELECT payload FROM production_batches WHERE request_key=?", (key,)).fetchone()
+    if previous:
+        if previous["payload"] != payload:
+            raise Problem("La lista è già stata registrata. Riapri la maschera per un nuovo carico.", "409 Conflict")
+        return
+    db.execute("SAVEPOINT production_list")
+    try:
+        for index, line in enumerate(normalized, 1):
+            try:
+                produce(db, {"id": line["id"], "amount": str(Decimal(line["amount"]) / SCALE),
+                             "data": day, "description": description}, user)
+                db.execute("UPDATE movements SET notes=? WHERE id=last_insert_rowid()", (notes.strip(),))
+            except Problem as error:
+                raise Problem(f"Riga {index}: {error}")
+        db.execute("INSERT INTO production_batches VALUES (?,?)", (key, payload))
+        db.execute("RELEASE production_list")
+    except Exception:
+        db.execute("ROLLBACK TO production_list")
+        db.execute("RELEASE production_list")
+        raise
 
 
 def change_movement_quantity(db, movement, quantity):
@@ -1120,7 +1162,7 @@ def save_cost_scenario(db, data):
 
 
 STOCK_ACTIONS = {
-    "stock": "Movimentazione manuale", "produce": "Produzione",
+    "stock": "Movimentazione manuale", "produce": "Produzione", "produce-list": "Produzione a lista",
     "edit-movement": "Correzione produzione", "cancel-movement": "Storno produzione",
     "purchase": "Acquisto", "purchase-list": "Acquisto a lista",
     "edit-purchase": "Correzione acquisto", "delete-purchase": "Storno acquisto",
@@ -1267,6 +1309,8 @@ def api(env, path, method):
             save_perfume(db, data)
         elif action == "produce":
             produce(db, data, user)
+        elif action == "produce-list":
+            produce_list(db, data, user)
         elif action == "unload":
             unload_perfume(db, data, user)
         elif action == "edit-movement":
@@ -1320,7 +1364,7 @@ def api(env, path, method):
             raise Problem("Pagina non trovata.", "404 Not Found")
         if stock_action:
             db.execute("""UPDATE article_history SET action=?,day=COALESCE(?,day),document=? WHERE id>?""",
-                       (stock_action, data.get("data") if action in {"produce","purchase","purchase-list"} else None,
+                       (stock_action, data.get("data") if action in {"produce","produce-list","purchase","purchase-list"} else None,
                         document.strip() if isinstance(document,str) and document.strip() else None, history_start))
         return {"ok": True}, "200 OK", headers
 
