@@ -762,6 +762,7 @@ function listing(key) {
     ${key === "articles" ? button("VALORE MAGAZZINO","stock-value","perfume-load") : ""}
     ${button("STAMPA","print-page","recipe-button")}
     ${canCreate && key !== "users" && key !== "movements" ? button(label,action,"primary","plus") : ""}
+    ${key === "articles" ? button("Nuovo Acquisto","purchase","recipe-button","plus") : ""}
     ${key === "purchases" ? button("Acquisto a lista","purchase-list","recipe-button","plus") : ""}</div></div>
     ${key === "cash" ? `<div class="equipment-total"><span>Saldo Cassa Cash</span><strong>${euro(state.cash_balance)}</strong></div>` : ""}
     ${key === "users" ? usersTabs(key) : ""}
