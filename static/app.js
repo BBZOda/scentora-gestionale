@@ -1208,8 +1208,7 @@ function modal(action,id,keepEquivalences = false) {
         ${receipt ? "" : input("NUM. DOC","document_number",original?.document_number,'maxlength="80"')}
         ${receipt ? select("Profumo","perfume",options(products),false) + numericInput("Importo (€)","amount")
           : select("Articolo di base","article",options(products,original?.article_id,articleLabel))
-            + (original ? input("Costo unitario (€)","purchase_cost",String(original.unit_cost / scale).replace(".",","),'inputmode="decimal" maxlength="22" required')
-              : input("Costo unitario (€)","display_cost","","readonly"))
+            + input("Costo unitario (€)","purchase_cost",original ? String(original.unit_cost / scale).replace(".",",") : "",'inputmode="decimal" maxlength="22" required')
             + input("Unità di misura","display_unit","","readonly")
             + numericInput("Quantità","quantity",original?.quantity)}</div>
         ${receipt ? "" : '<p class="purchase-total" id="purchase-total" aria-live="polite"></p>'}
