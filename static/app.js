@@ -754,6 +754,7 @@ function listing(key) {
   return `<div class="page-heading${key === "movements" ? " production-heading" : ""}"><div><h1>${sections[key][0]}</h1><p>${description}</p></div>
     ${key === "movements" ? `<div class="actions production-actions">
       ${button("Carica Profumo","produce","perfume-load","plus")}
+      ${button("Carico a lista","produce-list","recipe-button","plus")}
       ${button("Scarica Profumo","unload","perfume-unload","minus")}</div>` : ""}
     <div class="actions">${key === "perfumes" ? button("Visual. Tabella Equivalenze","view-equivalences","recipe-button")
       + button("Scarica profumo","unload","perfume-unload")
@@ -989,6 +990,12 @@ function equipmentLine() {
   </tr>`;
 }
 
+function productionLine() {
+  return `<tr><td><select name="perfume" aria-label="Profumo" required>${options(state.perfumes)}</select></td>
+    <td><input name="amount" aria-label="Quantità da caricare" inputmode="decimal" maxlength="22" required></td>
+    <td><button type="button" class="icon-button" data-action="remove-production-line" aria-label="Rimuovi riga">${icon("close")}</button></td></tr>`;
+}
+
 function purchaseLine() {
   return `<tr><td data-purchase-code></td>
     <td><select name="article" aria-label="Descrizione Articolo" required>${options(state.articles,null,articleLabel)}</select></td>
@@ -1086,6 +1093,17 @@ function modal(action,id,keepEquivalences = false) {
         ${item ? photoControls(item) + `<div class="card-tools">${button("Scheda Profumo",`view-perfume-card:${id}`,"recipe-button")}${button("Inserisci / Modifica Scheda",`edit-perfume-card:${id}`,"secondary")}</div>` : ""}
         <fieldset><legend>Distinta base</legend><div id="recipe-lines">${(item ? recipe(id) : [{}]).map(recipeLine).join("")}</div>
         ${button("Aggiungi articolo","add-line","secondary","plus")}</fieldset>`;
+      break;
+    case "produce-list":
+      if (!state.perfumes.length) return notify("Crea prima un profumo con la sua distinta base.");
+      title = "Carico profumi a lista";
+      label = "Conferma carico a lista";
+      fields = `<div class="form-grid">${input("Data","data",today.format(new Date()),'type="date" required')}
+        ${input("Descrizione","description","",'maxlength="200"')}</div>
+        <div class="table-scroll"><table class="production-lines"><thead><tr><th>Profumo</th><th>Quantità da caricare</th><th>Azioni</th></tr></thead>
+        <tbody>${productionLine()}</tbody></table></div>
+        ${button("Aggiungi profumo","add-production-line","secondary","plus")}
+        <label class="notes-field">Note<textarea name="note" rows="3" maxlength="1000"></textarea></label>`;
       break;
     case "produce":
       if (!state.perfumes.length) return notify("Crea prima un profumo con la sua distinta base.");
@@ -1262,7 +1280,7 @@ function modal(action,id,keepEquivalences = false) {
         ${table("equivalents",state.equivalents ?? [])}
       </aside>`;
   }
-  if (action === "receipt" || action === "purchase" || action === "edit-purchase" || action === "purchase-list" || action === "equipment-list" || action === "unload" || action === "private-sale" || action === "cash-withdrawal") {
+  if (action === "receipt" || action === "purchase" || action === "edit-purchase" || action === "purchase-list" || action === "equipment-list" || action === "produce-list" || action === "unload" || action === "private-sale" || action === "cash-withdrawal") {
     dialog.querySelector("form").dataset.requestKey = crypto.randomUUID();
   }
   if (action === "perfume") {
@@ -1494,6 +1512,13 @@ function formData(form) {
   }
   if (action === "produce" || action === "unload") data.id = Number(data.perfume);
   if (action === "private-sale" || action === "cash-withdrawal") { data.perfume_id = data.perfume_id ? Number(data.perfume_id) : null; data.client_id = data.client_id ? Number(data.client_id) : null; data.request_key = form.dataset.requestKey; }
+  if (action === "produce-list") {
+    return {data: data.data, description: data.description, note: data.note, request_key: form.dataset.requestKey,
+      lines: [...form.querySelectorAll(".production-lines tbody tr")].map(row => ({
+        perfume: Number(row.querySelector('[name="perfume"]').value),
+        amount: row.querySelector('[name="amount"]').value
+      }))};
+  }
   if (action === "unload") data.request_key = form.dataset.requestKey;
   if (action === "equipment-list") {
     return {
@@ -1736,6 +1761,16 @@ document.addEventListener("click", async event => {
     if (row.parentElement.rows.length <= 1) return notify("La lista deve contenere almeno un attrezzo.");
     row.remove();
     dialog.querySelector('[data-action="add-equipment-line"]').focus();
+  } else if (action === "add-production-line") {
+    const lines = dialog.querySelector(".production-lines tbody");
+    if (lines.rows.length >= 50) return notify("Puoi inserire fino a 50 righe per lista.");
+    lines.insertAdjacentHTML("beforeend",productionLine());
+    lines.lastElementChild.querySelector("select").focus();
+  } else if (action === "remove-production-line") {
+    const row = control.closest("tr");
+    if (row.parentElement.rows.length <= 1) return notify("Il carico deve contenere almeno una riga.");
+    row.remove();
+    dialog.querySelector('[data-action="add-production-line"]').focus();
   } else if (action === "add-purchase-line") {
     const lines = dialog.querySelector(".purchase-lines tbody");
     if (lines.rows.length >= 50) return notify("Puoi inserire fino a 50 righe per lista.");
