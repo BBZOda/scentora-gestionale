@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -276,6 +276,17 @@ def migrate_schema(db):
             archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)))""")
     if version < 30:
         db.execute("CREATE TABLE production_batches (request_key TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+    if version < 31:
+        for table, constraint in (("contact_movements", "amount > 0"), ("accounting_details", "unit_cost > 0")):
+            schema = db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()[0]
+            indexes = [row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", (table,))]
+            replacement = schema.replace(table, table + "_zero", 1).replace(constraint, constraint.replace("> 0", ">= 0"))
+            db.execute(replacement)
+            db.execute(f"INSERT INTO {table}_zero SELECT * FROM {table}")
+            db.execute(f"DROP TABLE {table}")
+            db.execute(f"ALTER TABLE {table}_zero RENAME TO {table}")
+            for statement in indexes:
+                db.execute(statement)
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -982,19 +993,17 @@ def record_accounting(db, data, kind, old=None, reuse_document=False):
         unit = old["unit"] if same_article else article["unit_name"]
         unit_cost = old["unit_cost"] if same_article else article["cost"]
         if "purchase_cost" in data:
-            unit_cost = amount(data["purchase_cost"], positive=True)
+            unit_cost = amount(data["purchase_cost"])
             if not same_article and integer(data.get("unit")) != article["unit"]:
                 raise Problem("L’unità è cambiata. Aggiorna la pagina e riprova.", "409 Conflict")
         else:
-            if not unit_cost:
-                raise Problem("Imposta un costo unitario positivo nella scheda dell’articolo di base.")
             if not same_article and (amount(data.get("unit_cost")) != unit_cost or integer(data.get("unit")) != article["unit"]):
                 raise Problem("Costo o unità sono cambiati. Aggiorna la pagina e riprova.", "409 Conflict")
         quantity = amount(data.get("quantity"), positive=True)
         check_unit(db, article["unit"], quantity)
         total = ((unit_cost * quantity + SCALE * CENT // 2) // (SCALE * CENT)) * CENT
-        if not 0 < total <= MAX_VALUE:
-            raise Problem("Il totale dell’acquisto deve essere almeno 0,01 € e rientrare nel limite consentito.")
+        if not 0 <= total <= MAX_VALUE or (unit_cost > 0 and total == 0):
+            raise Problem("Il totale deve rientrare nel limite consentito ed essere almeno 0,01 € per acquisti a pagamento.")
         if old is not None and "document_number" not in data:
             existing = db.execute("SELECT number FROM purchase_documents WHERE id=?", (old["document_id"],)).fetchone()
             document_data = {"document_number": existing["number"] if existing else ""}
