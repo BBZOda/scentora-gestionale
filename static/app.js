@@ -170,7 +170,6 @@ function dashboard() {
     ["Profumi a catalogo", state.perfumes.length, "perfumes", "bottle"],
     ["Movimenti registrati", state.movements.length >= 100 ? "100+" : state.movements.length, "movements", "clock"]];
   return `<section class="hero">
-      <div class="hero-logo"><span style="font-family:Georgia,serif;font-size:2rem;letter-spacing:.15em;color:inherit">NOSED</span></div>
       <div class="hero-content"><p class="eyebrow">NOSED / PRODUZIONE</p><h1>Panoramica</h1>
       <p>Giacenze, distinte base e carichi di produzione.</p>
       </div>
