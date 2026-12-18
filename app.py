@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -269,6 +269,11 @@ def migrate_schema(db):
         db.execute("ALTER TABLE private_cash ADD COLUMN description TEXT NOT NULL DEFAULT ''")
         db.execute("UPDATE private_cash SET direction='in' WHERE kind='sale'")
         db.execute("UPDATE private_cash SET description='Prelievo' WHERE kind='withdrawal'")
+    if version < 29:
+        db.execute("""CREATE TABLE sponsored_notes (
+            id INTEGER PRIMARY KEY, occurred_on TEXT NOT NULL, subject TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+            archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)))""")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -418,6 +423,7 @@ def state(db, user):
             FROM private_cash m LEFT JOIN contacts c ON c.id=m.client_id
             WHERE m.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
         "cash_balance": db.execute("SELECT COALESCE(SUM(CASE WHEN direction='in' THEN amount ELSE -amount END),0) FROM private_cash WHERE cancelled=0").fetchone()[0],
+        "sponsored-notes": rows(db, "SELECT * FROM sponsored_notes WHERE archived=0 ORDER BY occurred_on DESC,id DESC"),
         "suppliers": rows(db, "SELECT * FROM contacts WHERE kind='supplier' AND archived=0 ORDER BY name COLLATE NOCASE,id"),
         "accounting": rows(db, """SELECT m.id,m.occurred_on,m.description,m.amount,m.contact_id,c.name AS contact,
                                   c.kind,d.perfume_id,d.article_id,d.unit,d.unit_cost,d.quantity,d.notes,d.document_id,pd.number AS document_number
@@ -716,6 +722,25 @@ def delete_private_cash(db, data):
     record_id = integer(data.get("id"))
     get_row(db, "SELECT id FROM private_cash WHERE id=?", (record_id,))
     db.execute("UPDATE private_cash SET cancelled=1 WHERE id=?", (record_id,))
+
+
+def save_sponsored_note(db, data):
+    record_id = data.get("id")
+    if record_id is not None:
+        get_row(db, "SELECT id FROM sponsored_notes WHERE id=? AND archived=0", (integer(record_id),))
+    fields = {"occurred_on": movement_date(data.get("data")), "subject": field(data, "subject", 200)}
+    for key in ("description", "notes"):
+        value = data.get(key, "")
+        if not isinstance(value, str) or len(value) > 5000:
+            raise Problem("Descrizione e note possono contenere al massimo 5.000 caratteri.")
+        fields[key] = value.strip()
+    replace_record(db, "sponsored_notes", record_id, fields)
+
+
+def delete_sponsored_note(db, data):
+    record_id = integer(data.get("id"))
+    get_row(db, "SELECT id FROM sponsored_notes WHERE id=?", (record_id,))
+    db.execute("UPDATE sponsored_notes SET archived=1 WHERE id=?", (record_id,))
 
 
 def save_contact(db, data):
@@ -1252,6 +1277,10 @@ def api(env, path, method):
             save_private_cash(db, data, "sale" if action == "private-sale" else "withdrawal")
         elif action == "delete-private-cash":
             delete_private_cash(db, data)
+        elif action == "sponsored-note":
+            save_sponsored_note(db, data)
+        elif action == "delete-sponsored-note":
+            delete_sponsored_note(db, data)
         elif action == "contact":
             save_contact(db, data)
         elif action == "delete-contact":
