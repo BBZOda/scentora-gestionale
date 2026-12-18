@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 32
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -287,6 +287,8 @@ def migrate_schema(db):
             db.execute(f"ALTER TABLE {table}_zero RENAME TO {table}")
             for statement in indexes:
                 db.execute(statement)
+    if version < 32:
+        db.execute("ALTER TABLE movements ADD COLUMN return_components INTEGER NOT NULL DEFAULT 0 CHECK(return_components IN (0,1))")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -417,11 +419,11 @@ EQUIVALENCES.sort(key=lambda item: item.get("name", "").casefold())
 
 def production_movements(db):
     movements = rows(db, """SELECT m.id,m.perfume,p.name,m.amount,m.created,m.actor,m.occurred_on,
-                                  m.kind,m.notes,m.description,m.recipe
+                                  m.kind,m.notes,m.description,m.recipe,m.return_components
                            FROM movements m JOIN perfumes p ON p.id=m.perfume
                            WHERE m.cancelled=0 ORDER BY m.id DESC LIMIT 100""")
     for movement in movements:
-        if movement["kind"] == "load":
+        if movement["kind"] == "load" or movement["return_components"]:
             recipe = json.loads(movement["recipe"])
             numerator = sum(line["cost"] * line["required"] for line in recipe)
             divisor = SCALE
@@ -713,7 +715,7 @@ def change_movement_quantity(db, movement, quantity):
     if not 0 <= new_stock <= MAX_VALUE:
         raise Problem("La correzione supera la giacenza del profumo o il limite consentito.", "409 Conflict")
     recipe = json.loads(movement["recipe"])
-    if load and delta:
+    if (load or movement["return_components"]) and delta:
         for line in recipe:
             article = get_row(db, """SELECT a.stock,a.archived,u.name AS unit FROM articles a
                                      JOIN units u ON u.id=a.unit WHERE a.id=?""", (line["id"],))
@@ -723,7 +725,7 @@ def change_movement_quantity(db, movement, quantity):
             required, remainder = divmod(line["amount"] * quantity, SCALE) if quantity else (0, 0)
             if remainder or (line["unit"].casefold() == "pz." and required % SCALE):
                 raise Problem(f"Quantità incompatibile con l’unità o la precisione di {line['name']}.")
-            stock = article["stock"] + line["required"] - required
+            stock = article["stock"] + (line["required"] - required) * (1 if load else -1)
             if not 0 <= stock <= MAX_VALUE:
                 raise Problem(f"La correzione supera la giacenza o il limite consentito per {line['name']}.",
                               "409 Conflict")
@@ -761,6 +763,9 @@ def unload_perfume(db, data, user):
     perfume_id = integer(data.get("id"))
     day = movement_date(data.get("data"))
     quantity = amount(data.get("amount"), positive=True)
+    restore = data.get("return_components", False)
+    if type(restore) is not bool:
+        raise Problem("Opzione rientro distinta non valida.")
     notes = data.get("note", "")
     if not isinstance(notes, str) or len(notes) > 1000:
         raise Problem("Le note possono contenere al massimo 1.000 caratteri.")
@@ -768,10 +773,10 @@ def unload_perfume(db, data, user):
     key = data.get("request_key")
     if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
         raise Problem("Riapri la maschera per registrare lo scarico.")
-    previous = db.execute("""SELECT perfume,amount,occurred_on,notes,description FROM movements
+    previous = db.execute("""SELECT perfume,amount,occurred_on,notes,description,return_components FROM movements
                              WHERE request_key=?""", (key,)).fetchone()
     if previous:
-        if tuple(previous) != (perfume_id, quantity, day, notes, description):
+        if tuple(previous) != (perfume_id, quantity, day, notes, description, int(restore)):
             raise Problem("Lo scarico è già stato registrato. Riapri la maschera per inserirne un altro.",
                           "409 Conflict")
         return
@@ -779,10 +784,28 @@ def unload_perfume(db, data, user):
     check_unit(db, perfume["unit"], quantity)
     if quantity > perfume["stock"]:
         raise Problem(f"Giacenza insufficiente per {perfume['name']}.")
+    recipe = []
+    if restore:
+        recipe = rows(db, """SELECT a.id,a.name,a.code,a.stock,a.cost,a.archived,u.name AS unit,r.amount
+                             FROM recipes r JOIN articles a ON a.id=r.article
+                             JOIN units u ON u.id=a.unit WHERE r.perfume=?""", (perfume_id,))
+        if not recipe:
+            raise Problem("Completa la distinta base prima di ricaricare i componenti.")
+        for line in recipe:
+            required, remainder = divmod(line["amount"] * quantity, SCALE)
+            if line["archived"]:
+                raise Problem(f"Impossibile ricaricare {line['name']}: articolo eliminato.")
+            if remainder or (line["unit"].casefold() == "pz." and required % SCALE):
+                raise Problem(f"Quantità incompatibile con l’unità o la precisione di {line['name']}.")
+            if line["stock"] + required > MAX_VALUE:
+                raise Problem(f"La giacenza risultante di {line['name']} supera il limite consentito.")
+            line["required"] = required
+        db.executemany("UPDATE articles SET stock=stock+? WHERE id=?",
+                       ((line["required"], line["id"]) for line in recipe))
     db.execute("UPDATE perfumes SET stock=stock-? WHERE id=?", (quantity, perfume_id))
-    db.execute("""INSERT INTO movements(perfume,amount,actor,recipe,occurred_on,kind,notes,request_key,description)
-                  VALUES (?,?,?,'[]',?,'unload',?,?,?)""",
-               (perfume_id, quantity, user["name"], day, notes, key, description))
+    db.execute("""INSERT INTO movements(perfume,amount,actor,recipe,occurred_on,kind,notes,request_key,description,return_components)
+                  VALUES (?,?,?,?,?,'unload',?,?,?,?)""",
+               (perfume_id, quantity, user["name"], json.dumps(recipe), day, notes, key, description, int(restore)))
 
 
 
@@ -803,8 +826,11 @@ def unload_list(db, data, user):
         if not isinstance(line, dict):
             raise Problem(f"Riga {index}: dati non validi.")
         normalized.append({"id": integer(line.get("perfume")), "amount": amount(line.get("amount"), positive=True)})
+    restore = data.get("return_components", False)
+    if type(restore) is not bool:
+        raise Problem("Opzione rientro distinta non valida.")
     batch_key = "unload:" + key
-    payload = json.dumps([day, description, notes.strip(), normalized], sort_keys=True)
+    payload = json.dumps([day, description, notes.strip(), normalized, restore], sort_keys=True)
     previous = db.execute("SELECT payload FROM production_batches WHERE request_key=?", (batch_key,)).fetchone()
     if previous:
         if previous["payload"] != payload:
@@ -817,7 +843,7 @@ def unload_list(db, data, user):
                 row_key = hashlib.sha256(f"{batch_key}:{index}".encode()).hexdigest()[:36]
                 unload_perfume(db, {"id": line["id"], "amount": str(Decimal(line["amount"]) / SCALE),
                                    "data": day, "description": description, "note": notes.strip(),
-                                   "request_key": row_key}, user)
+                                   "request_key": row_key, "return_components": restore}, user)
             except Problem as error:
                 raise Problem(f"Riga {index}: {error}", error.status) from error
         db.execute("INSERT INTO production_batches VALUES (?,?)", (batch_key, payload))
@@ -1269,6 +1295,7 @@ def save_cost_scenario(db, data):
 
 
 STOCK_ACTIONS = {
+    "unload": "Rientro distinta da scarico", "unload-list": "Rientro distinta da scarico a lista",
     "stock": "Movimentazione manuale", "produce": "Produzione", "produce-list": "Produzione a lista",
     "edit-movement": "Correzione produzione", "cancel-movement": "Storno produzione",
     "purchase": "Acquisto", "purchase-list": "Acquisto a lista",
@@ -1475,7 +1502,7 @@ def api(env, path, method):
             raise Problem("Pagina non trovata.", "404 Not Found")
         if stock_action:
             db.execute("""UPDATE article_history SET action=?,day=COALESCE(?,day),document=? WHERE id>?""",
-                       (stock_action, data.get("data") if action in {"produce","produce-list","purchase","purchase-list"} else None,
+                       (stock_action, data.get("data") if action in {"produce","produce-list","unload","unload-list","purchase","purchase-list"} else None,
                         document.strip() if isinstance(document,str) and document.strip() else None, history_start))
         return {"ok": True}, "200 OK", headers
 
