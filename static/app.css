@@ -560,3 +560,7 @@ button[data-action="sort-article-perfume"] { white-space: nowrap; overflow-wrap:
 table[aria-label="Produzione"] .row-actions { position: sticky; right: 0; z-index: 1; background: #f8f3eb; box-shadow: -3px 0 5px #46272014; }
 table[aria-label="Produzione"] th:last-child { position: sticky; right: 0; z-index: 3; background: #efe5d9; min-width: 180px; }
 table[aria-label="Produzione"] .purchase-actions { justify-content: center; flex-wrap: nowrap; }
+
+/* Allinea il titolo Azioni ai pulsanti della produzione. */
+table[aria-label="Produzione"] th:last-child { text-align: center; }
+table[aria-label="Produzione"] td[data-label="Valore a Costo Profumo"] { white-space: nowrap; }
