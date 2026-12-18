@@ -588,3 +588,20 @@ table[aria-label="Produzione"] td[data-label="Valore a Costo Profumo"] { white-s
 .perfume-stock-totals > div { background: #f8f3eb; color: var(--ink); border-radius: 10px; padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
 .perfume-stock-totals strong { font-size: 20px; white-space: nowrap; }
 .perfume-stock-totals small { flex-basis: 100%; }
+
+/* Conferma del rientro componenti nello stile del gestionale. */
+dialog.component-confirmation { width: min(590px,calc(100% - 28px)); border: 1px solid #d6c6b4; }
+.component-confirmation .dialog-heading { padding: 22px 24px; align-items: flex-start; }
+.component-confirm-heading { display: flex; align-items: center; gap: 14px; }
+.component-confirm-icon { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 14px; background: #e7dfcd; color: #74543b; }
+.component-confirm-icon svg { width: 26px; height: 26px; }
+.component-confirm-heading small { font-size: 10px; font-weight: 700; letter-spacing: .14em; color: #80634e; }
+.component-confirm-heading h2 { font-size: 26px; line-height: 1.15; margin: 5px 0 0; }
+.component-confirmation .dialog-content { padding: 22px 24px; line-height: 1.6; }
+.component-confirm-summary { padding: 0; margin: 18px 0; list-style: none; max-height: 230px; overflow: auto; border: 1px solid #dfd1c0; border-radius: 12px; background: #efe7db; }
+.component-confirm-summary li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 15px; border-bottom: 1px solid #dfd1c0; }
+.component-confirm-summary li:last-child { border-bottom: 0; }
+.component-confirm-summary span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.component-confirm-hint { color: #73584d; font-size: 13px; }
+.component-confirmation .dialog-actions { padding: 17px 24px; }
+@media (max-width: 480px) { .component-confirm-heading h2 { font-size: 22px; } .component-confirm-icon { display: none; } }
