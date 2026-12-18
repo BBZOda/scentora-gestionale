@@ -436,10 +436,14 @@ function printReport(fromDialog) {
 
 const stockValue = item => BigInt(item.cost) * BigInt(item.stock);
 
-function stockMoney(value) {
-  const cents = (value + purchaseDivisor / 2n) / purchaseDivisor;
+function stockMoney(value, divisor = purchaseDivisor) {
+  const cents = (value + divisor / 2n) / divisor;
   return saleMoney.formatToParts(cents / 100n).map(part =>
     part.type === "fraction" ? String(cents % 100n).padStart(2,"0") : part.value).join("");
+}
+
+function perfumeStockCost(item) {
+  return recipe(item.id).reduce((sum,line) => sum + BigInt(article(line.article)?.cost ?? 0) * BigInt(line.amount),0n) * BigInt(item.stock);
 }
 
 function totalStockMoney() {
@@ -780,6 +784,7 @@ function listing(key) {
       <button type="button" class="button recipe-button" data-action="clear-purchase-date">Azzera data</button></div>` : ""}<span class="count" id="count" aria-live="polite"></span></div>
     <div id="results">${table(key,filtered(key))}</div></section>
     ${key === "purchases" ? '<div class="purchase-search-total" id="purchase-search-total" role="status" hidden></div>' : ""}
+    ${key === "perfumes" ? '<div class="perfume-stock-totals" id="perfume-stock-totals" aria-live="polite"><div><span>Totale valore a costo imponibile</span><strong data-total-cost></strong></div><div><span>Totale valore a vendita IVA inclusa</span><strong data-total-sale></strong></div><small>Valore delle giacenze dei profumi visualizzati</small></div>' : ""}
     ${key === "equipment" ? '<div class="equipment-total" id="equipment-total" role="status"><span>Totale attrezzi per produzione</span><strong></strong><span>IVA esclusa</span></div>' : ""}`;
 }
 
@@ -825,7 +830,7 @@ function table(key, items, movementActions = key === "movements") {
   }
   const headings = {
     articles:["Codice","Descrizione Articolo","Profumo NOSED","Unità","Costo unitario Imponibile","Giacenza","Valore Imponibile","Azioni","Fornitore"],
-    perfumes:["Profumo","Unità","Costo distinta Imponibile","Prezzo vendita IVATO","Giacenza","Azioni"],
+    perfumes:["Profumo NOSED","Unità","Costo distinta Imponibile","Prezzo vendita IVATO","Giacenza","Valore a Costo","Azioni"],
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Valore a Costo Profumo","Note",...(movementActions ? ["Azioni"] : [])],
     "private-sales":["Data","Cliente","Profumo","Importo","Note","Azioni"],
     cash:["Data","Movimento","Descrizione","Cliente","Entrata","Uscita","Saldo progressivo","Note","Azioni"],
@@ -869,11 +874,12 @@ function table(key, items, movementActions = key === "movements") {
           + cell("Fornitore",supplier ? button(escape(supplier.name),`supplier-totals:${supplier.id}`,"inline text-link") : "");
       }
       case "perfumes":
-        return cell("Profumo",`<div class="perfume-name-cell">
+        return cell("Profumo NOSED",`<div class="perfume-name-cell">
           <button type="button" class="photo-thumbnail" data-action="perfume-photo:${item.id}" aria-label="Foto di ${name}">${perfumePhoto(item)}</button>
           <strong>${name}</strong>${button("Scheda",`view-perfume-card:${item.id}`,"perfume-card-short")}</div>`) + cell("Unità",`<span class="perfume-unit-offset">${escape(unit(item.unit))}</span>`)
           + cell("Costo distinta Imponibile",euro(cost(item.id)),"numeric") + cell("Prezzo vendita IVATO",saleMoney.format(item.price / scale),"numeric")
           + cell("Giacenza",format(item.stock),"numeric")
+          + cell("Valore a Costo",stockMoney(perfumeStockCost(item),purchaseDivisor * BigInt(scale)),"numeric")
           + cell("Azioni",button("Carica",`produce:${item.id}`,"inline perfume-load") + button("Distinta Art.",`perfume:${item.id}`,"inline recipe-button") + " " + button("Producibilità",`production-capacity:${item.id}`,"inline secondary"),"row-actions");
       case "movements":
         return cell("Profumo",`<strong>${name}</strong>`) + cell("Data",
@@ -1896,6 +1902,11 @@ function updateCount() {
     const matches = filtered(section());
     const total = matches.length;
     count.textContent = total === 1 ? "1 voce" : number.format(total) + " voci";
+    const perfumeTotals = document.querySelector("#perfume-stock-totals");
+    if (perfumeTotals) {
+      perfumeTotals.querySelector("[data-total-cost]").textContent = stockMoney(matches.reduce((sum,item) => sum + perfumeStockCost(item),0n),purchaseDivisor * BigInt(scale));
+      perfumeTotals.querySelector("[data-total-sale]").textContent = stockMoney(matches.reduce((sum,item) => sum + BigInt(item.price) * BigInt(item.stock),0n));
+    }
     const equipment = document.querySelector("#equipment-total strong");
     if (equipment) {
       const amount = matches.reduce((sum,item) => sum + BigInt(item.amount),0n);
