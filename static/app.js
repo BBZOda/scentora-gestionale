@@ -14,6 +14,7 @@ const sections = {
   clients: ["Clienti", "users"],
   "private-sales": ["Vendita privata", "wallet"],
   cash: ["Cassa Cash", "wallet"],
+  "sponsored-notes": ["Note Sponsorizzate", "list"],
   receipts: ["Incassi", "wallet"],
   "ecommerce-sales": ["Vendite E-commerce", "wallet"],
   "ecommerce-customers": ["Clienti E-commerce", "users"],
@@ -183,6 +184,7 @@ function dashboard() {
 }
 
 const settings = {
+  "sponsored-notes": ["Archivia argomenti, descrizioni e note delle sponsorizzate.", "INSERIMENTO NUOVA NOTA", "sponsored-note", "Cerca per argomento, descrizione o note"],
   articles: ["Gestisci codici, costi e disponibilità di magazzino.", "Nuovo articolo", "article", "Cerca per codice, descrizione, fornitore o note"],
   perfumes: ["Consulta il catalogo e configura le distinte base.", "Nuovo profumo", "perfume", "Cerca un profumo"],
   movements: ["Consulta gli ultimi 100 carichi e scarichi di profumi.", "Carica profumo", "produce", "Cerca per profumo, operatore o note"],
@@ -785,7 +787,7 @@ function filtered(key) {
   const term = query.trim().toLocaleLowerCase("it");
   const matches = entries.filter(item => (!filterDate || item.occurred_on === filterDate) && [item.document_number,item.name,item.code,item.actor,item.city,item.country,item.phone,
     item.number,item.customer_name,item.customer_email,item.email,
-    item.contact,item.description,item.notes,item.perfume_name,
+    item.contact,item.subject,item.description,item.notes,item.perfume_name,
     key === "articles" ? state.suppliers.find(supplier => supplier.id === item.supplier_id)?.name : undefined].some(value =>
     String(value ?? "").toLocaleLowerCase("it").includes(term)));
   if (key === "articles" && articlePerfumeOrder) {
@@ -810,6 +812,7 @@ function table(key, items, movementActions = key === "movements") {
     const messages = {articles:"Aggiungi il primo articolo di base.", perfumes:"Crea un profumo con la sua distinta base.",
       movements:"I movimenti confermati compariranno qui.", units:"Aggiungi un’unità di misura.", users:"Crea il primo utente.",
       "private-sales":"Registra la prima vendita privata.", cash:"Nessun movimento di cassa.",
+      "sponsored-notes":"Inserisci la prima nota sponsorizzata.",
       clients:"Aggiungi il primo cliente.", customers:"Aggiungi il primo cliente.", suppliers:"Aggiungi il primo fornitore.",
       "ecommerce-sales":"Gli ordini compariranno qui dopo l’importazione da Shopify.",
       "ecommerce-customers":"I clienti compariranno qui insieme agli ordini importati da Shopify.",
@@ -823,6 +826,7 @@ function table(key, items, movementActions = key === "movements") {
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Note",...(movementActions ? ["Azioni"] : [])],
     "private-sales":["Data","Cliente","Profumo","Importo","Note","Azioni"],
     cash:["Data","Movimento","Descrizione","Cliente","Entrata","Uscita","Saldo progressivo","Note","Azioni"],
+    "sponsored-notes":["Data","Argomento","Descrizione","Note","Azioni"],
     clients:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     customers:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     suppliers:["Nome","Indirizzo","Città","Nazione","Telefono","Contabile","Azioni"],
@@ -889,6 +893,8 @@ function table(key, items, movementActions = key === "movements") {
         if (key === "private-sales") return cell("Data",shortDate(item.occurred_on)) + cell("Cliente",escape(item.name)) + cell("Profumo",escape(item.perfume_name || "—")) + cell("Importo",euro(item.amount),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
         return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.kind === "sale" ? "Vendita privata" : item.direction === "in" ? "Entrata" : "Uscita") + cell("Descrizione",escape(item.description || (item.kind === "sale" ? "Vendita privata" : ""))) + cell("Cliente",item.kind === "sale" ? escape(item.name) : "—") + cell("Entrata",item.direction === "in" ? euro(item.amount) : "—","numeric") + cell("Uscita",item.direction === "out" ? euro(item.amount) : "—","numeric") + cell("Saldo progressivo",euro(item.balance),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
       }
+      case "sponsored-notes":
+        return cell("Data",shortDate(item.occurred_on)) + cell("Argomento",`<strong>${escape(item.subject)}</strong>`) + cell("Descrizione",escape(item.description),"notes-cell") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",button("MODIFICA","sponsored-note:"+item.id,"inline recipe-button") + button("ELIMINA","confirm-sponsored-note:"+item.id,"inline article-delete"),"row-actions");
       case "clients":
       case "customers":
       case "suppliers":
@@ -1022,6 +1028,7 @@ function modal(action,id,keepEquivalences = false) {
     "vat-code":state.vat_codes, "delete-vat-code":state.vat_codes,
     equipment:state.equipment, "delete-equipment":state.equipment,
     "private-sale":state["private-sales"], "cash-withdrawal":state.cash,
+    "sponsored-note":state["sponsored-notes"],
     article:state.articles, stock:state.articles, perfume:state.perfumes,
     "perfume-card":state.perfumes, produce:state.perfumes, user:state.users, client:state.clients, customer:state.customers, supplier:state.suppliers,
   }[action] || []).find(record => record.id === id) : undefined;
@@ -1117,6 +1124,13 @@ function modal(action,id,keepEquivalences = false) {
         <label class="notes-field">Note<textarea name="notes" rows="3" maxlength="1000">${escape(item?.notes)}</textarea></label>`;
       break;
     }
+    case "sponsored-note":
+      title = item ? "Modifica nota sponsorizzata" : "Inserimento nuova nota";
+      fields = `<div class="form-grid">${input("Data","data",item?.occurred_on || today.format(new Date()),'type="date" required')}
+        ${input("Argomento","subject",item?.subject,'required maxlength="200"')}</div>
+        <label class="notes-field">Descrizione<textarea name="description" rows="4" maxlength="5000">${escape(item?.description)}</textarea></label>
+        <label class="notes-field">Note<textarea name="notes" rows="4" maxlength="5000">${escape(item?.notes)}</textarea></label>`;
+      break;
     case "client":
     case "customer":
     case "supplier":
@@ -1777,6 +1791,12 @@ document.addEventListener("click", async event => {
     const item = state.cash.find(row=>row.id===Number(id));
     if (!item) return;
     dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare il movimento?</h2></div><form data-form="delete-private-cash" data-id="${item.id}"><div class="dialog-content"><p>${item.kind === "sale" ? "Vendita privata · "+escape(item.name) : (item.direction === "in" ? "Entrata" : "Uscita")} · ${euro(item.amount)}</p><p>Il saldo della Cassa Cash sarà ricalcolato automaticamente.</p><p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}<button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
+    if (!dialog.open) dialog.showModal();
+  }
+  else if (action === "confirm-sponsored-note") {
+    const item = state["sponsored-notes"].find(row=>row.id===Number(id));
+    if (!item) return;
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare la nota?</h2></div><form data-form="delete-sponsored-note" data-id="${item.id}"><div class="dialog-content"><p>${shortDate(item.occurred_on)} · ${escape(item.subject)}</p><p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}<button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
     if (!dialog.open) dialog.showModal();
   }
   else if (action === "confirm-client-delete") confirmContactDelete("client",Number(id));
