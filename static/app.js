@@ -1432,7 +1432,7 @@ function updatePreview() {
     const match = /^(\d*)(?:\.(\d{0,6}))?$/.exec(quantity);
     preview.textContent = "";
     if (cost === 0 && !costField) preview.textContent = "Imposta il costo unitario nella scheda dell’articolo di base.";
-    else if (cost && match && quantity && quantity !== ".") {
+    else if (cost !== undefined && cost !== null && match && quantity && quantity !== ".") {
       const scaled = BigInt((match[1] || "0") + (match[2] || "").padEnd(6,"0"));
       const cents = (BigInt(cost) * scaled + purchaseDivisor / 2n) / purchaseDivisor;
       if (scaled <= BigInt(1e9 * scale) && cents <= BigInt(1e9 * 100)) {
