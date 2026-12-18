@@ -884,7 +884,7 @@ function table(key, items, movementActions = key === "movements") {
       case "movements":
         return cell("Profumo",`<strong>${name}</strong>`) + cell("Data",
           escape(shortDate(item.occurred_on ?? today.format(new Date(item.created.replace(" ","T")+"Z")))))
-          + cell("Movimento",item.kind === "unload" ? "Scarico" : "Carico")
+          + cell("Movimento",item.kind === "unload" ? (item.return_components ? "Scarico + rientro distinta" : "Scarico") : "Carico")
           + cell("Descrizione",escape(item.description))
           + cell("Operatore",escape(item.actor)) + cell("Quantità",format(item.amount),"numeric")
           + cell("Valore a Costo Profumo",euro(item.cost_value),"numeric")
@@ -1312,6 +1312,7 @@ function modal(action,id,keepEquivalences = false) {
             aria-controls="recipe-equivalences" aria-expanded="${keepEquivalences}">Vis. Tabella Equivalenze</button></div>` : ""}
         ${(item && ["article","perfume","client","customer","supplier","user","equipment"].includes(action)) || action === "edit-purchase"
           ? button("STAMPA","print-dialog","recipe-button") : ""}
+        ${["unload","unload-list"].includes(action) ? '<button class="button recipe-button delete-start" type="submit" data-return-components="true">SCARICA E CARICA DISTINTA BASE</button>' : ""}
         ${action === "produce-list" ? button("Simula Produzione","simulate-production-list","recipe-button delete-start") : ""}
         ${button("Annulla","close")}<button class="button primary" type="submit">${label}</button></div>
     </form>`;
@@ -1419,7 +1420,7 @@ function confirmMovement(id) {
         <div class="delete-summary"><strong>${escape(item.name)}</strong>
           <small>${load ? "Carico" : "Scarico"} · Quantità ${format(item.amount)}</small></div>
         <p>${load ? "Il profumo prodotto sarà sottratto dalla giacenza e gli articoli consumati saranno reintegrati."
-          : "La quantità scaricata sarà reintegrata nella giacenza del profumo."}</p>
+          : item.return_components ? "La quantità scaricata sarà reintegrata nel profumo e i componenti rientrati saranno sottratti dal magazzino." : "La quantità scaricata sarà reintegrata nella giacenza del profumo."}</p>
         <p class="form-error" role="alert" hidden></p>
       </div>
       <div class="dialog-actions">
@@ -1690,14 +1691,29 @@ document.addEventListener("submit", async event => {
   if (!(form instanceof HTMLFormElement)) return;
   event.preventDefault();
   const action = form.dataset.form || "login";
-  const submit = form.querySelector('[type="submit"]');
+  const submit = event.submitter || form.querySelector('[type="submit"]');
+  if (form.dataset.saving === "true") return;
+  const returnRequested = ["unload","unload-list"].includes(action) && submit.dataset.returnComponents === "true";
+  const returnMovement = ["edit-movement","cancel-movement"].includes(action)
+    && state.movements.find(item => item.id === Number(form.dataset.id))?.return_components;
+  if (returnRequested || returnMovement) {
+    const message = action === "cancel-movement"
+      ? "Confermi l’eliminazione dello scarico con rientro distinta base? Il profumo sarà reintegrato e i componenti precedentemente caricati saranno sottratti dal magazzino."
+      : action === "edit-movement"
+        ? "Confermi la modifica dello scarico con CARICO DISTINTA BASE? Le quantità dei componenti rientrati saranno adeguate alla nuova quantità del profumo."
+        : "Confermi SCARICA E CARICA DISTINTA BASE? Il profumo sarà scaricato e le quantità dei componenti della sua distinta base saranno caricate in magazzino.";
+    if (!window.confirm(message)) return;
+  }
+  form.dataset.saving = "true";
+  const submitButtons = [...form.querySelectorAll('[type="submit"]')];
   const errorBox = form.querySelector('.form-error[role="alert"]');
   const label = submit.innerHTML;
-  submit.disabled = true;
+  submitButtons.forEach(button => button.disabled = true);
   submit.textContent = action === "login" ? "Accesso in corso…" : "Salvataggio…";
   errorBox.hidden = true;
   try {
     const data = formData(form);
+    if (["unload","unload-list"].includes(action)) data.return_components = submit.dataset.returnComponents === "true";
     await request(data.kind ? "contact" : action, data);
     if (dialog.open) dialog.close();
     await refresh();
@@ -1728,7 +1744,8 @@ document.addEventListener("submit", async event => {
     errorBox.textContent = error.message;
     errorBox.hidden = false;
   } finally {
-    submit.disabled = false;
+    form.dataset.saving = "false";
+    submitButtons.forEach(button => button.disabled = false);
     submit.innerHTML = label;
   }
 });
