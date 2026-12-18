@@ -825,7 +825,7 @@ function table(key, items, movementActions = key === "movements") {
   const headings = {
     articles:["Codice","Descrizione Articolo","Profumo NOSED","Unità","Costo unitario Imponibile","Giacenza","Valore Imponibile","Azioni","Fornitore"],
     perfumes:["Profumo","Unità","Costo distinta Imponibile","Prezzo vendita IVATO","Giacenza","Azioni"],
-    movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Note",...(movementActions ? ["Azioni"] : [])],
+    movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Valore a Costo Profumo","Note",...(movementActions ? ["Azioni"] : [])],
     "private-sales":["Data","Cliente","Profumo","Importo","Note","Azioni"],
     cash:["Data","Movimento","Descrizione","Cliente","Entrata","Uscita","Saldo progressivo","Note","Azioni"],
     "sponsored-notes":["Data","Argomento","Descrizione","Note","Azioni"],
@@ -880,6 +880,7 @@ function table(key, items, movementActions = key === "movements") {
           + cell("Movimento",item.kind === "unload" ? "Scarico" : "Carico")
           + cell("Descrizione",escape(item.description))
           + cell("Operatore",escape(item.actor)) + cell("Quantità",format(item.amount),"numeric")
+          + cell("Valore a Costo Profumo",euro(item.cost_value),"numeric")
           + cell("Note",escape(item.notes),"notes-cell")
           + (movementActions ? cell("Azioni",`<div class="purchase-actions">${button("Modifica",`edit-movement:${item.id}`,"recipe-button")}${button("Elimina",`confirm-movement:${item.id}`,"article-delete")}</div>`,"row-actions") : "");
       case "equivalents":
