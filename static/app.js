@@ -1686,6 +1686,44 @@ async function openLedger(id) {
   }
 }
 
+function confirmComponentReturn(form, action) {
+  const movement = state.movements.find(item => item.id === Number(form.dataset.id));
+  const data = formData(form);
+  const title = action === "cancel-movement" ? "Elimina scarico e rientro distinta"
+    : action === "edit-movement" ? "Modifica scarico e rientro distinta" : "Scarica e carica distinta base";
+  const entries = action === "unload-list" ? data.lines
+    : [{perfume: data.perfume || movement?.perfume, amount: data.amount ?? (movement ? format(movement.amount) : "")}];
+  const summary = entries.map(entry => {
+    const perfume = state.perfumes.find(item => item.id === Number(entry.perfume));
+    return `<li><strong>${escape(perfume?.name || movement?.name || "Profumo")}</strong><span>${escape(String(entry.amount))} ${escape(perfume ? unit(perfume.unit) : "")}</span></li>`;
+  }).join("");
+  const message = action === "cancel-movement"
+    ? "Il profumo sarà reintegrato in giacenza. I componenti caricati con questo scarico saranno sottratti dal magazzino."
+    : action === "edit-movement"
+      ? "La giacenza del profumo e le quantità dei componenti rientrati saranno adeguate alla modifica."
+      : "I profumi indicati saranno scaricati. I componenti della relativa distinta base saranno ricaricati in magazzino.";
+  return new Promise(resolve => {
+    const confirmation = document.createElement("dialog");
+    confirmation.className = "component-confirmation";
+    confirmation.setAttribute("aria-labelledby","component-confirm-title");
+    confirmation.setAttribute("aria-describedby","component-confirm-description");
+    confirmation.innerHTML = `<div class="dialog-heading"><div class="component-confirm-heading">
+        <span class="component-confirm-icon">${icon("box")}</span><div><small>CONFERMA MOVIMENTO</small><h2 id="component-confirm-title">${title}</h2></div></div>
+        <button type="button" class="icon-button" data-confirm-cancel aria-label="Chiudi">${icon("close")}</button></div>
+      <div class="dialog-content"><p id="component-confirm-description">${message}</p>
+        <ul class="component-confirm-summary">${summary}</ul>
+        <p class="component-confirm-hint">Procedere con l’aggiornamento delle giacenze?</p></div>
+      <div class="dialog-actions"><button type="button" class="button secondary" data-confirm-cancel autofocus>Annulla</button>
+        <button type="button" class="button primary" data-confirm-accept>Conferma operazione</button></div>`;
+    let accepted = false;
+    confirmation.querySelectorAll("[data-confirm-cancel]").forEach(button => button.addEventListener("click",()=>confirmation.close()));
+    confirmation.querySelector("[data-confirm-accept]").addEventListener("click",()=>{ accepted = true; confirmation.close(); });
+    confirmation.addEventListener("close",()=>{ confirmation.remove(); resolve(accepted); },{once:true});
+    document.body.append(confirmation);
+    confirmation.showModal();
+  });
+}
+
 document.addEventListener("submit", async event => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
@@ -1696,13 +1734,13 @@ document.addEventListener("submit", async event => {
   const returnRequested = ["unload","unload-list"].includes(action) && submit.dataset.returnComponents === "true";
   const returnMovement = ["edit-movement","cancel-movement"].includes(action)
     && state.movements.find(item => item.id === Number(form.dataset.id))?.return_components;
+  if (form.dataset.confirming === "true") return;
   if (returnRequested || returnMovement) {
-    const message = action === "cancel-movement"
-      ? "Confermi l’eliminazione dello scarico con rientro distinta base? Il profumo sarà reintegrato e i componenti precedentemente caricati saranno sottratti dal magazzino."
-      : action === "edit-movement"
-        ? "Confermi la modifica dello scarico con CARICO DISTINTA BASE? Le quantità dei componenti rientrati saranno adeguate alla nuova quantità del profumo."
-        : "Confermi SCARICA E CARICA DISTINTA BASE? Il profumo sarà scaricato e le quantità dei componenti della sua distinta base saranno caricate in magazzino.";
-    if (!window.confirm(message)) return;
+    form.dataset.confirming = "true";
+    let confirmed;
+    try { confirmed = await confirmComponentReturn(form, action); }
+    finally { form.dataset.confirming = "false"; }
+    if (!confirmed || !form.isConnected) return;
   }
   form.dataset.saving = "true";
   const submitButtons = [...form.querySelectorAll('[type="submit"]')];
