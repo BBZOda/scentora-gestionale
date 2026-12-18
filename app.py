@@ -625,6 +625,44 @@ def produce(db, data, user):
                (perfume_id, quantity, user["name"], json.dumps(recipe), day, description))
 
 
+def simulate_production_list(db, data):
+    lines = data.get("lines")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 50:
+        raise Problem("Inserisci da 1 a 50 righe di carico.")
+    required_articles = {}
+    perfume_totals = {}
+    problems = []
+    for index, line in enumerate(lines, 1):
+        if not isinstance(line, dict):
+            raise Problem(f"Riga {index}: dati non validi.")
+        pid = integer(line.get("perfume"))
+        quantity = amount(line.get("amount"), positive=True)
+        perfume = get_row(db, "SELECT name,unit,stock FROM perfumes WHERE id=?", (pid,))
+        check_unit(db, perfume["unit"], quantity)
+        perfume_totals[pid] = perfume_totals.get(pid, 0) + quantity
+        if perfume["stock"] + perfume_totals[pid] > MAX_VALUE:
+            problems.append(f"Riga {index}: la giacenza risultante di {perfume['name']} supera il limite consentito.")
+        recipe = rows(db, """SELECT a.id,a.code,a.name,a.stock,r.amount,u.name AS unit
+                             FROM recipes r JOIN articles a ON a.id=r.article
+                             JOIN units u ON u.id=a.unit WHERE r.perfume=?""", (pid,))
+        if not recipe:
+            problems.append(f"Riga {index}: completa la distinta base di {perfume['name']}.")
+        for article in recipe:
+            required, remainder = divmod(article["amount"] * quantity, SCALE)
+            if remainder or (article["unit"].casefold() == "pz." and required % SCALE):
+                problems.append(f"Riga {index}: quantità incompatibile con l’unità o la precisione di {article['name']}.")
+            entry = required_articles.setdefault(article["id"], {**article, "required": 0})
+            entry["required"] += required
+    result = []
+    for entry in required_articles.values():
+        entry["missing"] = max(0, entry["required"] - entry["stock"])
+        del entry["amount"]
+        result.append(entry)
+    result.sort(key=lambda entry: (not entry["missing"], entry["name"].casefold()))
+    return {"possible": not problems and not any(entry["missing"] for entry in result),
+            "articles": result, "problems": problems}
+
+
 def produce_list(db, data, user):
     day = movement_date(data.get("data"))
     description = movement_description(data)
@@ -1350,6 +1388,8 @@ def api(env, path, method):
         if method != "POST":
             raise Problem("Pagina non trovata.", "404 Not Found")
         action = path.removeprefix("/api/")
+        if action == "simulate-production-list":
+            return simulate_production_list(db, data), "200 OK", headers
         if action == "cost-scenario":
             return {"scenarios": save_cost_scenario(db, data)}, "200 OK", headers
         stock_action = STOCK_ACTIONS.get(action)
