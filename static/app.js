@@ -1032,6 +1032,12 @@ async function simulateProductionList(control) {
   } finally { control.disabled = false; }
 }
 
+function privateSaleLine() {
+  return `<tr><td><select name="perfume_id" aria-label="Profumo" required>${options(state.perfumes)}</select></td>
+    <td><input name="amount" aria-label="Importo (€)" inputmode="decimal" maxlength="22" required></td>
+    <td><button type="button" class="icon-button" data-action="remove-private-sale-line" aria-label="Rimuovi riga">${icon("close")}</button></td></tr>`;
+}
+
 function productionLine(unload = false) {
   return `<tr><td><select name="perfume" aria-label="Profumo" required>${options(state.perfumes,null, item => unload ? `${item.name} · ${format(item.stock)} ${unit(item.unit)} disponibili` : item.name)}</select></td>
     <td><input name="amount" aria-label="${unload ? "Quantità da scaricare" : "Quantità da caricare"}" inputmode="decimal" maxlength="22" required></td>
@@ -1173,6 +1179,17 @@ function modal(action,id,keepEquivalences = false) {
       title = "Nuova unità di misura";
       fields = input("Unità di misura","unità","","required maxlength=24");
       break;
+    case "private-sale-list":
+      title = "Nuova vendita privata a lista";
+      label = "Salva vendite";
+      fields = `<div class="form-grid">${input("Data","data",today.format(new Date()),'type="date" required')}
+        ${select("Cliente","client_id",options(state.clients)+'<option value="__create_client__">+ CREA CLIENTE</option>')}</div>
+        <div class="table-wrap"><table class="private-sale-lines"><thead><tr><th>Profumo</th><th>Importo (€)</th><th>Azioni</th></tr></thead>
+        <tbody>${privateSaleLine()}</tbody></table></div>
+        ${button("Aggiungi profumo","add-private-sale-line","secondary","plus")}
+        <p id="private-sale-list-total" class="purchase-total" aria-live="polite"></p>
+        <label class="notes-field">Note<textarea name="notes" rows="3" maxlength="1000"></textarea></label>`;
+      break;
     case "private-sale":
     case "cash-withdrawal": {
       const sale = action === "private-sale";
@@ -1301,6 +1318,7 @@ function modal(action,id,keepEquivalences = false) {
       break;
   }
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">${title}</h2><div class="dialog-heading-actions">${action === "perfume" && item ? perfumeNavigation(id) : ""}
+    ${action === "private-sale" && !item ? button("A LISTA","open-private-sale-list","recipe-button","plus") : ""}
     ${action === "equipment" && !item ? button("Carica a lista","open-equipment-list","recipe-button","plus") : ""}
       <button type="button" class="icon-button" data-action="close" aria-label="Chiudi">${icon("close")}</button></div></div>
     <form data-form="${action}" data-id="${id || ""}">
@@ -1325,7 +1343,7 @@ function modal(action,id,keepEquivalences = false) {
         ${table("equivalents",state.equivalents ?? [])}
       </aside>`;
   }
-  if (action === "receipt" || action === "purchase" || action === "edit-purchase" || action === "purchase-list" || action === "equipment-list" || action === "produce-list" || action === "unload-list" || action === "unload" || action === "private-sale" || action === "cash-withdrawal") {
+  if (action === "receipt" || action === "purchase" || action === "edit-purchase" || action === "purchase-list" || action === "equipment-list" || action === "produce-list" || action === "unload-list" || action === "unload" || action === "private-sale" || action === "private-sale-list" || action === "cash-withdrawal") {
     dialog.querySelector("form").dataset.requestKey = crypto.randomUUID();
   }
   if (action === "perfume") {
@@ -1446,6 +1464,16 @@ function recipeEquivalenceWarning(item, perfumeName) {
 }
 
 function updatePreview() {
+  const saleTotal = dialog.querySelector("#private-sale-list-total");
+  if (saleTotal) {
+    let total = 0n, valid = true;
+    dialog.querySelectorAll('.private-sale-lines input[name="amount"]').forEach(field => {
+      const match = /^(\\d+)(?:[.,](\\d{1,2}))?$/.exec(field.value.trim());
+      if (!match) { valid = false; return; }
+      total += BigInt(match[1]) * 100n + BigInt((match[2] || "").padEnd(2,"0"));
+    });
+    saleTotal.textContent = valid ? "Totale vendita " + stockMoney(total * BigInt(scale) * BigInt(scale) / 100n) : "";
+  }
   const vatForm = dialog.querySelector('form:is([data-form="article"],[data-form="equipment"])');
   if (vatForm) {
     const net = (vatForm.elements.cost ?? vatForm.elements.amount).value.trim().replace(",", ".");
@@ -1556,6 +1584,13 @@ function formData(form) {
     data.supplier_id = data.supplier_id ? Number(data.supplier_id) : null;
   }
   if (action === "produce" || action === "unload") data.id = Number(data.perfume);
+  if (action === "private-sale-list") return {
+    data: data.data, client_id: Number(data.client_id), notes: data.notes, request_key: form.dataset.requestKey,
+    lines: [...form.querySelectorAll(".private-sale-lines tbody tr")].map(row => ({
+      perfume_id: Number(row.querySelector('[name="perfume_id"]').value),
+      amount: row.querySelector('[name="amount"]').value
+    }))
+  };
   if (action === "private-sale" || action === "cash-withdrawal") { data.perfume_id = data.perfume_id ? Number(data.perfume_id) : null; data.client_id = data.client_id ? Number(data.client_id) : null; data.request_key = form.dataset.requestKey; }
   if (action === "produce-list" || action === "unload-list") {
     return {data: data.data, description: data.description, note: data.note, request_key: form.dataset.requestKey,
@@ -1765,6 +1800,7 @@ document.addEventListener("submit", async event => {
       "edit-purchase": "Acquisto modificato.",
       "delete-purchase": "Acquisto eliminato.",
       "purchase-list": "Acquisti registrati e giacenze aggiornate.",
+      "private-sale-list": "Vendite registrate e Cassa Cash aggiornata.",
       "equipment-list": "Attrezzi registrati.",
       "delete-article": "Articolo eliminato.",
       "delete-contact": "Scheda eliminata.",
@@ -1860,6 +1896,27 @@ document.addEventListener("click", async event => {
     if (row.parentElement.rows.length <= 1) return notify("La lista deve contenere almeno un attrezzo.");
     row.remove();
     dialog.querySelector('[data-action="add-equipment-line"]').focus();
+  } else if (action === "open-private-sale-list") {
+    const draft = formData(dialog.querySelector("form"));
+    modal("private-sale-list");
+    const form = dialog.querySelector("form");
+    form.elements.data.value = draft.data;
+    form.elements.client_id.value = draft.client_id || "";
+    form.elements.notes.value = draft.notes || "";
+    form.querySelector('[name="perfume_id"]').value = draft.perfume_id || "";
+    form.querySelector('[name="amount"]').value = draft.amount || "";
+    updatePreview();
+  } else if (action === "add-private-sale-line") {
+    const lines = dialog.querySelector(".private-sale-lines tbody");
+    if (lines.rows.length >= 50) return notify("Puoi inserire fino a 50 righe per lista.");
+    lines.insertAdjacentHTML("beforeend",privateSaleLine());
+    lines.lastElementChild.querySelector("select").focus();
+    updatePreview();
+  } else if (action === "remove-private-sale-line") {
+    const row = control.closest("tr");
+    if (row.parentElement.rows.length <= 1) return notify("La vendita deve contenere almeno una riga.");
+    row.remove();
+    updatePreview();
   } else if (action === "simulate-production-list") {
     await simulateProductionList(control);
   } else if (action === "add-production-line") {
