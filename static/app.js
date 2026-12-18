@@ -993,6 +993,39 @@ function equipmentLine() {
   </tr>`;
 }
 
+function clearProductionSimulation() {
+  const panel = dialog.querySelector("#production-simulation");
+  if (panel) { panel.hidden = true; panel.innerHTML = ""; }
+}
+
+async function simulateProductionList(control) {
+  const form = dialog.querySelector('form[data-form="produce-list"]');
+  if (!form || !form.reportValidity()) return;
+  const data = formData(form);
+  const snapshot = JSON.stringify(data.lines);
+  const panel = form.querySelector("#production-simulation");
+  control.disabled = true;
+  panel.hidden = false;
+  panel.textContent = "Verifica delle disponibilità in corso…";
+  try {
+    const result = await request("simulate-production-list",data);
+    if (!form.isConnected || snapshot !== JSON.stringify(formData(form).lines)) {
+      if (form.isConnected) clearProductionSimulation();
+      return;
+    }
+    panel.innerHTML = `<h3>${result.possible ? "Produzione possibile: tutti gli articoli sono disponibili." : "Produzione non possibile: verifica le mancanze indicate."}</h3>
+      <p>Simulazione: nessun movimento registrato e nessuna giacenza modificata.</p>
+      ${result.problems.length ? `<ul>${result.problems.map(problem => `<li>${escape(problem)}</li>`).join("")}</ul>` : ""}
+      ${result.articles.length ? `<div class="table-wrap"><table aria-label="Simulazione produzione"><thead><tr>
+        <th>Articolo</th><th>Unità</th><th>Necessario</th><th>Disponibile</th><th>Mancante</th></tr></thead>
+        <tbody>${result.articles.map(item => `<tr><td>${escape(item.code ? item.code + " · " + item.name : item.name)}</td>
+          <td>${escape(item.unit)}</td><td>${format(item.required)}</td><td>${format(item.stock)}</td>
+          <td><strong>${item.missing ? format(item.missing) : "—"}</strong></td></tr>`).join("")}</tbody></table></div>` : ""}`;
+  } catch (error) {
+    if (form.isConnected) { panel.hidden = false; panel.textContent = error.message; }
+  } finally { control.disabled = false; }
+}
+
 function productionLine(unload = false) {
   return `<tr><td><select name="perfume" aria-label="Profumo" required>${options(state.perfumes,null, item => unload ? `${item.name} · ${format(item.stock)} ${unit(item.unit)} disponibili` : item.name)}</select></td>
     <td><input name="amount" aria-label="${unload ? "Quantità da scaricare" : "Quantità da caricare"}" inputmode="decimal" maxlength="22" required></td>
@@ -1107,7 +1140,8 @@ function modal(action,id,keepEquivalences = false) {
         <div class="table-scroll"><table class="production-lines"><thead><tr><th>Profumo</th><th>${action === "unload-list" ? "Quantità da scaricare" : "Quantità da caricare"}</th><th>Azioni</th></tr></thead>
         <tbody>${productionLine(action === "unload-list")}</tbody></table></div>
         ${button("Aggiungi profumo","add-production-line","secondary","plus")}
-        <label class="notes-field">Note<textarea name="note" rows="3" maxlength="1000"></textarea></label>`;
+        <label class="notes-field">Note<textarea name="note" rows="3" maxlength="1000"></textarea></label>
+        ${action === "produce-list" ? '<div id="production-simulation" aria-live="polite" hidden></div>' : ""}`;
       break;
     case "produce":
       if (!state.perfumes.length) return notify("Crea prima un profumo con la sua distinta base.");
@@ -1272,6 +1306,7 @@ function modal(action,id,keepEquivalences = false) {
             aria-controls="recipe-equivalences" aria-expanded="${keepEquivalences}">Vis. Tabella Equivalenze</button></div>` : ""}
         ${(item && ["article","perfume","client","customer","supplier","user","equipment"].includes(action)) || action === "edit-purchase"
           ? button("STAMPA","print-dialog","recipe-button") : ""}
+        ${action === "produce-list" ? button("Simula Produzione","simulate-production-list","recipe-button delete-start") : ""}
         ${button("Annulla","close")}<button class="button primary" type="submit">${label}</button></div>
     </form>`;
   if (action === "perfume") {
@@ -1764,12 +1799,16 @@ document.addEventListener("click", async event => {
     if (row.parentElement.rows.length <= 1) return notify("La lista deve contenere almeno un attrezzo.");
     row.remove();
     dialog.querySelector('[data-action="add-equipment-line"]').focus();
+  } else if (action === "simulate-production-list") {
+    await simulateProductionList(control);
   } else if (action === "add-production-line") {
+    clearProductionSimulation();
     const lines = dialog.querySelector(".production-lines tbody");
     if (lines.rows.length >= 50) return notify("Puoi inserire fino a 50 righe per lista.");
     lines.insertAdjacentHTML("beforeend",productionLine(dialog.querySelector("form").dataset.form === "unload-list"));
     lines.lastElementChild.querySelector("select").focus();
   } else if (action === "remove-production-line") {
+    clearProductionSimulation();
     const row = control.closest("tr");
     if (row.parentElement.rows.length <= 1) return notify("La lista deve contenere almeno una riga.");
     row.remove();
@@ -1873,6 +1912,7 @@ function updateCount() {
   }
 }
 document.addEventListener("change", event => {
+  if (event.target.closest(".production-lines")) clearProductionSimulation();
   if (event.target.name === "vat_rate" && dialog.contains(event.target)) updatePreview();
   if (event.target.matches(".perfume-photo-input") && event.target.files[0]) {
     void updatePerfumePhoto(event.target.closest("[data-photo-editor]"),event.target.files[0]);
@@ -1903,6 +1943,7 @@ document.addEventListener("change", event => {
 });
 
 document.addEventListener("input", event => {
+  if (event.target.closest(".production-lines")) clearProductionSimulation();
   if (event.target.id === "search" || event.target.id === "purchase-date") {
     if (event.target.id === "search") query = event.target.value;
     else purchaseDate = event.target.value;
