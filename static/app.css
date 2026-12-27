@@ -624,3 +624,13 @@ dialog.component-confirmation { width: min(590px,calc(100% - 28px)); border: 1px
   table[aria-label="Profumi"] th:nth-child(8) { width: 24%; }
   table[aria-label="Profumi"] :is(th,td):nth-child(5) { text-align: center; }
 }
+
+/* Quantità, prezzo unitario e totale nella vendita privata. */
+.sale-total-preview, #private-sale-list-total { padding: 14px 16px; border-radius: 10px; background: #e8dfce; color: var(--ink); font-size: 17px; font-weight: 700; margin-block: 16px; }
+dialog:has(form[data-form="private-sale-list"]), dialog:has(table[aria-label="Prodotti acquistati dal cliente"]) { width: min(940px,calc(100% - 24px)); }
+.private-sale-lines th:first-child { width: 35%; }
+.private-sale-lines input[name="quantity"] { min-width: 70px; }
+.private-sale-lines input[name="amount"] { min-width: 100px; }
+.private-sale-lines [data-sale-line-total] { min-width: 110px; white-space: nowrap; font-weight: 700; }
+#private-sales-total { margin-block: 16px; }
+table[aria-label="Vendita privata"] td[data-label="Cliente"] .text-link { padding-inline: 0; text-align: left; }
