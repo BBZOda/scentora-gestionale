@@ -784,6 +784,7 @@ function listing(key) {
       <button type="button" class="button recipe-button" data-action="clear-purchase-date">Azzera data</button></div>` : ""}<span class="count" id="count" aria-live="polite"></span></div>
     <div id="results">${table(key,filtered(key))}</div></section>
     ${key === "purchases" ? '<div class="purchase-search-total" id="purchase-search-total" role="status" hidden></div>' : ""}
+    ${key === "private-sales" ? '<div class="equipment-total" id="private-sales-total" aria-live="polite"><span>Totale vendite visualizzate</span><strong></strong></div>' : ""}
     ${key === "perfumes" ? '<div class="perfume-stock-totals" id="perfume-stock-totals" aria-live="polite"><div><span>Totale valore a costo imponibile</span><strong data-total-cost></strong></div><div><span>Totale valore a vendita IVA inclusa</span><strong data-total-sale></strong></div><small>Valore delle giacenze dei profumi visualizzati</small></div>' : ""}
     ${key === "equipment" ? '<div class="equipment-total" id="equipment-total" role="status"><span>Totale attrezzi per produzione</span><strong></strong><span>IVA esclusa</span></div>' : ""}`;
 }
@@ -832,7 +833,7 @@ function table(key, items, movementActions = key === "movements") {
     articles:["Codice","Descrizione Articolo","Profumo NOSED","Unità","Costo unitario Imponibile","Giacenza","Valore Imponibile","Azioni","Fornitore"],
     perfumes:["Profumo NOSED","Unità","Costo distinta Imponibile","Prezzo vendita IVATO","Guadagno x Prodotto","Giacenza","Valore a Costo","Azioni"],
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Valore a Costo Profumo","Note",...(movementActions ? ["Azioni"] : [])],
-    "private-sales":["Data","Cliente","Profumo","Importo","Note","Azioni"],
+    "private-sales":["Data","Cliente","Profumo","Quantità","Prezzo unitario","Importo totale","Note","Azioni"],
     cash:["Data","Movimento","Descrizione","Cliente","Entrata","Uscita","Saldo progressivo","Note","Azioni"],
     "sponsored-notes":["Data","Argomento","Descrizione","Note","Azioni"],
     clients:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
@@ -901,7 +902,7 @@ function table(key, items, movementActions = key === "movements") {
       case "cash": {
         const action = item.kind === "sale" ? "private-sale" : "cash-withdrawal";
         const actions = button("Modifica",action+":"+item.id,"inline recipe-button") + button("Elimina","confirm-private-cash:"+item.id,"inline article-delete");
-        if (key === "private-sales") return cell("Data",shortDate(item.occurred_on)) + cell("Cliente",escape(item.name)) + cell("Profumo",escape(item.perfume_name || "—")) + cell("Importo",euro(item.amount),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
+        if (key === "private-sales") return cell("Data",shortDate(item.occurred_on)) + cell("Cliente",button(escape(item.name),`client-purchases:${item.client_id}`,"inline text-link")) + cell("Profumo",escape(item.perfume_name || "—")) + cell("Quantità",number.format(item.quantity),"numeric") + cell("Prezzo unitario",euro(item.unit_amount),"numeric") + cell("Importo totale",euro(item.amount),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
         return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.kind === "sale" ? "Vendita privata" : item.direction === "in" ? "Entrata" : "Uscita") + cell("Descrizione",escape(item.description || (item.kind === "sale" ? "Vendita privata" : ""))) + cell("Cliente",item.kind === "sale" ? escape(item.name) : "—") + cell("Entrata",item.direction === "in" ? euro(item.amount) : "—","numeric") + cell("Uscita",item.direction === "out" ? euro(item.amount) : "—","numeric") + cell("Saldo progressivo",euro(item.balance),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
       }
       case "sponsored-notes":
@@ -1033,9 +1034,40 @@ async function simulateProductionList(control) {
   } finally { control.disabled = false; }
 }
 
+function privateSaleTotal(price, quantity) {
+  const match = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(price.trim());
+  if (!match || !/^\d+$/.test(quantity.trim())) return null;
+  const count = BigInt(quantity.trim());
+  const unit = BigInt(match[1]) * 100n + BigInt((match[2] || "").padEnd(2,"0"));
+  const total = unit * count;
+  if (count < 1n || count > 1000000000n || unit <= 0n || total > 100000000000n) return null;
+  return total;
+}
+
+function saleCentsMoney(cents) {
+  return stockMoney(cents * BigInt(scale) * BigInt(scale) / 100n);
+}
+
+function openClientPurchases(id) {
+  const entries = state["private-sales"].filter(item => item.client_id === id);
+  const client = state.clients.find(item => item.id === id);
+  const total = entries.reduce((sum,item) => sum + BigInt(item.amount),0n);
+  dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Acquisti · ${escape(client?.name || entries[0]?.name || "Cliente")}</h2>
+    <button type="button" class="icon-button" data-action="close" aria-label="Chiudi">${icon("close")}</button></div>
+    <div class="dialog-content"><div class="table-wrap"><table aria-label="Prodotti acquistati dal cliente"><thead><tr>
+      <th>Data</th><th>Profumo</th><th>Quantità</th><th>Prezzo unitario</th><th>Totale</th><th>Note</th></tr></thead><tbody>
+      ${entries.map(item => `<tr><td>${shortDate(item.occurred_on)}</td><td>${escape(item.perfume_name || "—")}</td>
+        <td>${number.format(item.quantity)}</td><td>${euro(item.unit_amount)}</td><td>${euro(item.amount)}</td><td>${escape(item.notes)}</td></tr>`).join("")}
+      </tbody></table></div><p class="sale-total-preview">Totale acquistato: <strong>${stockMoney(total * BigInt(scale))}</strong></p></div>
+    <div class="dialog-actions">${button("STAMPA","print-dialog","recipe-button")}${button("Chiudi","close")}</div>`;
+  if (!dialog.open) dialog.showModal();
+}
+
 function privateSaleLine() {
   return `<tr><td><select name="perfume_id" aria-label="Profumo" required>${options(state.perfumes)}</select></td>
-    <td><input name="amount" aria-label="Importo (€)" inputmode="decimal" maxlength="22" required></td>
+    <td><input name="quantity" aria-label="Quantità" type="number" min="1" max="1000000000" step="1" value="1" required></td>
+    <td><input name="amount" aria-label="Prezzo unitario (€)" inputmode="decimal" maxlength="22" required></td>
+    <td class="numeric" data-sale-line-total>—</td>
     <td><button type="button" class="icon-button" data-action="remove-private-sale-line" aria-label="Rimuovi riga">${icon("close")}</button></td></tr>`;
 }
 
@@ -1185,7 +1217,7 @@ function modal(action,id,keepEquivalences = false) {
       label = "Salva vendite";
       fields = `<div class="form-grid">${input("Data","data",today.format(new Date()),'type="date" required')}
         ${select("Cliente","client_id",options(state.clients)+'<option value="__create_client__">+ CREA CLIENTE</option>')}</div>
-        <div class="table-wrap"><table class="private-sale-lines"><thead><tr><th>Profumo</th><th>Importo (€)</th><th>Azioni</th></tr></thead>
+        <div class="table-wrap"><table class="private-sale-lines"><thead><tr><th>Profumo</th><th>Quantità</th><th>Prezzo unitario (€)</th><th>Totale (€)</th><th>Azioni</th></tr></thead>
         <tbody>${privateSaleLine()}</tbody></table></div>
         ${button("Aggiungi profumo","add-private-sale-line","secondary","plus")}
         <p id="private-sale-list-total" class="purchase-total" aria-live="polite"></p>
@@ -1200,7 +1232,9 @@ function modal(action,id,keepEquivalences = false) {
       fields = `${sale ? "" : select("Movimento","direction",`<option value="in" ${item?.direction === "in" ? "selected" : ""}>ENTRATA</option><option value="out" ${!item || item.direction === "out" ? "selected" : ""}>USCITA</option>`)}<div class="form-grid">${input("Data","data",item?.occurred_on || today.format(new Date()),'type="date" required')}
         ${sale ? select("Cliente","client_id",options(clients,item?.client_id)+'<option value="__create_client__">+ CREA CLIENTE</option>') : input("Descrizione","description",item?.description || "",'maxlength="200"')}
         ${sale ? select("Profumo","perfume_id",options(state.perfumes,item?.perfume_id),false) : ""}
-        ${input("Importo (€)","amount",item ? item.amount / scale : "",'inputmode="decimal" required maxlength="22"')}</div>
+        ${sale ? input("Quantità","quantity",item?.quantity ?? 1,'type="number" min="1" max="1000000000" step="1" required') : ""}
+        ${input(sale ? "Prezzo unitario (€)" : "Importo (€)","amount",item ? (sale ? item.unit_amount : item.amount) / scale : "",'inputmode="decimal" required maxlength="22"')}</div>
+        ${sale ? '<p id="private-sale-total" class="sale-total-preview" aria-live="polite"></p>' : ""}
         <label class="notes-field">Note<textarea name="notes" rows="3" maxlength="1000">${escape(item?.notes)}</textarea></label>`;
       break;
     }
@@ -1465,15 +1499,20 @@ function recipeEquivalenceWarning(item, perfumeName) {
 }
 
 function updatePreview() {
+  const singleSale = dialog.querySelector('form[data-form="private-sale"]');
+  if (singleSale) {
+    const total = privateSaleTotal(singleSale.elements.amount.value,singleSale.elements.quantity.value);
+    singleSale.querySelector("#private-sale-total").textContent = total === null ? "Totale da registrare: —" : "Totale da registrare: " + saleCentsMoney(total);
+  }
   const saleTotal = dialog.querySelector("#private-sale-list-total");
   if (saleTotal) {
     let total = 0n, valid = true;
-    dialog.querySelectorAll('.private-sale-lines input[name="amount"]').forEach(field => {
-      const match = /^(\\d+)(?:[.,](\\d{1,2}))?$/.exec(field.value.trim());
-      if (!match) { valid = false; return; }
-      total += BigInt(match[1]) * 100n + BigInt((match[2] || "").padEnd(2,"0"));
+    dialog.querySelectorAll(".private-sale-lines tbody tr").forEach(row => {
+      const value = privateSaleTotal(row.querySelector('[name="amount"]').value,row.querySelector('[name="quantity"]').value);
+      row.querySelector("[data-sale-line-total]").textContent = value === null ? "—" : saleCentsMoney(value);
+      if (value === null) valid = false; else total += value;
     });
-    saleTotal.textContent = valid ? "Totale vendita " + stockMoney(total * BigInt(scale) * BigInt(scale) / 100n) : "";
+    saleTotal.textContent = (valid ? "Totale da registrare: " : "Totale righe compilate: ") + saleCentsMoney(total) + (valid ? "" : " · completa le righe mancanti");
   }
   const vatForm = dialog.querySelector('form:is([data-form="article"],[data-form="equipment"])');
   if (vatForm) {
@@ -1589,7 +1628,8 @@ function formData(form) {
     data: data.data, client_id: Number(data.client_id), notes: data.notes, request_key: form.dataset.requestKey,
     lines: [...form.querySelectorAll(".private-sale-lines tbody tr")].map(row => ({
       perfume_id: Number(row.querySelector('[name="perfume_id"]').value),
-      amount: row.querySelector('[name="amount"]').value
+      amount: row.querySelector('[name="amount"]').value,
+      quantity: row.querySelector('[name="quantity"]').value
     }))
   };
   if (action === "private-sale" || action === "cash-withdrawal") { data.perfume_id = data.perfume_id ? Number(data.perfume_id) : null; data.client_id = data.client_id ? Number(data.client_id) : null; data.request_key = form.dataset.requestKey; }
@@ -1837,6 +1877,7 @@ document.addEventListener("click", async event => {
       <div class="dialog-actions">${button("STAMPA","print-dialog","recipe-button")}${button("Chiudi","close")}</div>`;
     dialog.showModal();
   }
+  else if (action === "client-purchases") openClientPurchases(Number(id));
   else if (action === "supplier-totals") openSupplierTotals(Number(id));
   else if (action === "view-perfume-card") viewPerfumeCard(Number(id));
   else if (action === "edit-perfume-card") modal("perfume-card",Number(id));
@@ -1906,6 +1947,7 @@ document.addEventListener("click", async event => {
     form.elements.notes.value = draft.notes || "";
     form.querySelector('[name="perfume_id"]').value = draft.perfume_id || "";
     form.querySelector('[name="amount"]').value = draft.amount || "";
+    form.querySelector('[name="quantity"]').value = draft.quantity || "1";
     updatePreview();
   } else if (action === "add-private-sale-line") {
     const lines = dialog.querySelector(".private-sale-lines tbody");
@@ -2015,6 +2057,8 @@ function updateCount() {
     const matches = filtered(section());
     const total = matches.length;
     count.textContent = total === 1 ? "1 voce" : number.format(total) + " voci";
+    const saleSummary = document.querySelector("#private-sales-total strong");
+    if (saleSummary) saleSummary.textContent = stockMoney(matches.reduce((sum,item) => sum + BigInt(item.amount),0n) * BigInt(scale));
     const perfumeTotals = document.querySelector("#perfume-stock-totals");
     if (perfumeTotals) {
       perfumeTotals.querySelector("[data-total-cost]").textContent = stockMoney(matches.reduce((sum,item) => sum + perfumeStockCost(item),0n),purchaseDivisor * BigInt(scale));
