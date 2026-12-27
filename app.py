@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -291,6 +291,10 @@ def migrate_schema(db):
         db.execute("ALTER TABLE movements ADD COLUMN return_components INTEGER NOT NULL DEFAULT 0 CHECK(return_components IN (0,1))")
     if version < 33:
         db.execute("CREATE TABLE private_sale_batches (request_key TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+    if version < 34:
+        db.execute("ALTER TABLE private_cash ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0)")
+        db.execute("ALTER TABLE private_cash ADD COLUMN unit_amount INTEGER NOT NULL DEFAULT 0 CHECK(unit_amount >= 0)")
+        db.execute("UPDATE private_cash SET unit_amount=amount")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -856,6 +860,20 @@ def unload_list(db, data, user):
         raise
 
 
+def private_sale_values(data):
+    unit_amount = amount(data.get("amount"), positive=True)
+    if unit_amount % CENT:
+        raise Problem("Inserisci il prezzo unitario con al massimo due decimali.")
+    scaled_quantity = amount(data.get("quantity", "1"), positive=True)
+    if scaled_quantity % SCALE:
+        raise Problem("Inserisci una quantità intera maggiore di zero.")
+    quantity = scaled_quantity // SCALE
+    total = unit_amount * quantity
+    if total > MAX_VALUE:
+        raise Problem("Il totale della vendita supera il limite consentito.")
+    return unit_amount, quantity, total
+
+
 def save_private_cash(db, data, kind):
     record_id = data.get("id")
     previous = None
@@ -868,6 +886,9 @@ def save_private_cash(db, data, kind):
     notes = data.get("notes", "")
     if not isinstance(notes, str) or len(notes) > 1000:
         raise Problem("Le note possono contenere al massimo 1.000 caratteri.")
+    unit_amount, quantity = value, 1
+    if kind == "sale":
+        unit_amount, quantity, value = private_sale_values(data)
     client_id = integer(data.get("client_id")) if kind == "sale" else None
     if client_id is not None and (previous is None or previous["client_id"] != client_id):
         get_row(db, "SELECT id FROM contacts WHERE id=? AND is_client=1 AND archived=0", (client_id,))
@@ -883,7 +904,7 @@ def save_private_cash(db, data, kind):
     description = data.get("description", "")
     if not isinstance(description, str) or len(description) > 200:
         raise Problem("La descrizione può contenere al massimo 200 caratteri.")
-    fields = {"occurred_on":day, "kind":kind, "client_id":client_id, "perfume_id":perfume_id, "amount":value, "notes":notes.strip(), "direction":direction, "description":description.strip()}
+    fields = {"occurred_on":day, "kind":kind, "client_id":client_id, "perfume_id":perfume_id, "amount":value, "quantity":quantity, "unit_amount":unit_amount, "notes":notes.strip(), "direction":direction, "description":description.strip()}
     if record_id is None:
         key = data.get("request_key")
         if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
@@ -917,7 +938,8 @@ def save_private_sale_list(db, data):
         value = amount(line.get("amount"), positive=True)
         if value % CENT:
             raise Problem(f"Riga {index}: inserisci l’importo con al massimo due decimali.")
-        normalized.append({"perfume_id": pid, "amount": str(Decimal(value) / SCALE)})
+        unit_amount, quantity, total = private_sale_values(line)
+        normalized.append({"perfume_id": pid, "amount": str(Decimal(unit_amount) / SCALE), "quantity": str(quantity)})
     payload = json.dumps([day, client_id, notes.strip(), normalized], sort_keys=True)
     previous = db.execute("SELECT payload FROM private_sale_batches WHERE request_key=?", (key,)).fetchone()
     if previous:
