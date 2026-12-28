@@ -15,6 +15,7 @@ const sections = {
   "private-sales": ["Vendita privata", "wallet"],
   cash: ["Cassa Cash", "wallet"],
   "sponsored-notes": ["Note Sponsorizzate", "list"],
+  market: ["Gestione Mercato", "list"],
   receipts: ["Incassi", "wallet"],
   "ecommerce-sales": ["Vendite E-commerce", "wallet"],
   "ecommerce-customers": ["Clienti E-commerce", "users"],
@@ -184,6 +185,7 @@ function dashboard() {
 }
 
 const settings = {
+  market: ["Archivia i costi dei fornitori e i documenti del mercato.", "Nuova scheda", "market-record", "Cerca per fornitore o documento"],
   "sponsored-notes": ["Archivia argomenti, descrizioni e note delle sponsorizzate.", "INSERIMENTO NUOVA NOTA", "sponsored-note", "Cerca per argomento, descrizione o note"],
   articles: ["Gestisci codici, costi e disponibilità di magazzino.", "Nuovo articolo", "article", "Cerca per codice, descrizione, fornitore o note"],
   perfumes: ["Consulta il catalogo e configura le distinte base.", "Nuovo profumo", "perfume", "Cerca un profumo"],
@@ -796,7 +798,7 @@ function filtered(key) {
   const term = query.trim().toLocaleLowerCase("it");
   const matches = entries.filter(item => (!filterDate || item.occurred_on === filterDate) && [item.document_number,item.name,item.code,item.actor,item.city,item.country,item.phone,
     item.number,item.customer_name,item.customer_email,item.email,
-    item.contact,item.subject,item.description,item.notes,item.perfume_name,
+    item.contact,item.subject,item.description,item.notes,item.perfume_name,item.document_name,
     key === "articles" ? state.suppliers.find(supplier => supplier.id === item.supplier_id)?.name : undefined].some(value =>
     String(value ?? "").toLocaleLowerCase("it").includes(term)));
   if (key === "articles" && articlePerfumeOrder) {
@@ -822,6 +824,7 @@ function table(key, items, movementActions = key === "movements") {
       movements:"I movimenti confermati compariranno qui.", units:"Aggiungi un’unità di misura.", users:"Crea il primo utente.",
       "private-sales":"Registra la prima vendita privata.", cash:"Nessun movimento di cassa.",
       "sponsored-notes":"Inserisci la prima nota sponsorizzata.",
+      market:"Inserisci la prima scheda di mercato.",
       clients:"Aggiungi il primo cliente.", customers:"Aggiungi il primo cliente.", suppliers:"Aggiungi il primo fornitore.",
       "ecommerce-sales":"Gli ordini compariranno qui dopo l’importazione da Shopify.",
       "ecommerce-customers":"I clienti compariranno qui insieme agli ordini importati da Shopify.",
@@ -835,6 +838,7 @@ function table(key, items, movementActions = key === "movements") {
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Valore a Costo Profumo","Note",...(movementActions ? ["Azioni"] : [])],
     "private-sales":["Data","Cliente","Profumo","Quantità","Prezzo unitario","Importo totale","Note","Azioni"],
     cash:["Data","Movimento","Descrizione","Cliente","Entrata","Uscita","Saldo progressivo","Note","Azioni"],
+    market:["Data","Fornitore","Fragranza x ml","Fragranza x 100 ml","Scatola","Etichette","Bottiglia","Riempimento","Bollino","Documento","Azioni"],
     "sponsored-notes":["Data","Argomento","Descrizione","Note","Azioni"],
     clients:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     customers:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
@@ -905,6 +909,11 @@ function table(key, items, movementActions = key === "movements") {
         if (key === "private-sales") return cell("Data",shortDate(item.occurred_on)) + cell("Cliente",button(escape(item.name),`client-purchases:${item.client_id}`,"inline text-link")) + cell("Profumo",escape(item.perfume_name || "—")) + cell("Quantità",number.format(item.quantity),"numeric") + cell("Prezzo unitario",euro(item.unit_amount),"numeric") + cell("Importo totale",euro(item.amount),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
         return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.kind === "sale" ? "Vendita privata" : item.direction === "in" ? "Entrata" : "Uscita") + cell("Descrizione",escape(item.description || (item.kind === "sale" ? "Vendita privata" : ""))) + cell("Cliente",item.kind === "sale" ? escape(item.name) : "—") + cell("Entrata",item.direction === "in" ? euro(item.amount) : "—","numeric") + cell("Uscita",item.direction === "out" ? euro(item.amount) : "—","numeric") + cell("Saldo progressivo",euro(item.balance),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
       }
+      case "market":
+        return cell("Data",shortDate(item.occurred_on)) + cell("Fornitore",`<strong>${name}</strong>`)
+          + marketCostFields.map(([key,label]) => cell(label,unitEuro(item[key]),"numeric")).join("")
+          + cell("Documento",item.document_name ? `<a class="button inline recipe-button" href="/api/market/${item.id}/document" target="_blank" rel="noopener">Apri PDF</a>` : "—")
+          + cell("Azioni",button("Modifica",`market-record:${item.id}`,"inline recipe-button") + button("Elimina",`confirm-market:${item.id}`,"inline article-delete"),"row-actions");
       case "sponsored-notes":
         return cell("Data",shortDate(item.occurred_on)) + cell("Argomento",`<strong>${escape(item.subject)}</strong>`) + cell("Descrizione",escape(item.description),"notes-cell") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",button("MODIFICA","sponsored-note:"+item.id,"inline recipe-button") + button("ELIMINA","confirm-sponsored-note:"+item.id,"inline article-delete"),"row-actions");
       case "clients":
@@ -1111,12 +1120,15 @@ function perfumeNavigation(id) {
   }).join("");
 }
 
+const marketCostFields = [["fragrance_ml","Importo fragranza x ml"],["fragrance_100","Importo fragranza x 100 ml"],["box_cost","Importo scatola"],["label_cost","Importo etichette"],["bottle_cost","Importo bottiglia"],["filling_cost","Importo riempimento"],["seal_cost","Importo bollino"]];
+
 function modal(action,id,keepEquivalences = false) {
   const item = id ? ({
     "vat-code":state.vat_codes, "delete-vat-code":state.vat_codes,
     equipment:state.equipment, "delete-equipment":state.equipment,
     "private-sale":state["private-sales"], "cash-withdrawal":state.cash,
     "sponsored-note":state["sponsored-notes"],
+    "market-record":state.market,
     article:state.articles, stock:state.articles, perfume:state.perfumes,
     "perfume-card":state.perfumes, produce:state.perfumes, user:state.users, client:state.clients, customer:state.customers, supplier:state.suppliers,
   }[action] || []).find(record => record.id === id) : undefined;
@@ -1236,6 +1248,20 @@ function modal(action,id,keepEquivalences = false) {
         ${input(sale ? "Prezzo unitario (€)" : "Importo (€)","amount",item ? (sale ? item.unit_amount : item.amount) / scale : "",'inputmode="decimal" required maxlength="22"')}</div>
         ${sale ? '<p id="private-sale-total" class="sale-total-preview" aria-live="polite"></p>' : ""}
         <label class="notes-field">Note<textarea name="notes" rows="3" maxlength="1000">${escape(item?.notes)}</textarea></label>`;
+      break;
+    }
+    case "market-record": {
+      title = item ? "Modifica scheda mercato" : "Nuova scheda mercato";
+      const suppliers = [...state.suppliers];
+      if (item && !suppliers.some(s => s.id === item.supplier_id)) suppliers.push({id:item.supplier_id,name:item.name});
+      fields = `<div class="form-grid">${input("Data","data",item?.occurred_on || today.format(new Date()),'type="date" required')}
+        ${select("Fornitore","supplier_id",options(suppliers,item?.supplier_id))}
+        ${marketCostFields.map(([key,label]) => input(label + " (€)",key,item ? String(item[key] / scale).replace(".",",") : "",
+          'inputmode="decimal" maxlength="22"')).join("")}</div>
+        <div class="market-document"><label>Documento PDF<input type="file" name="market_pdf" accept=".pdf,application/pdf"></label>
+          <small>Un documento per scheda, massimo 10 MB. Scegli un nuovo PDF per sostituire quello esistente.</small>
+          ${item?.document_name ? `<p><a class="button inline recipe-button" href="/api/market/${item.id}/document" target="_blank" rel="noopener">Apri PDF</a> ${escape(item.document_name)}</p>
+          <label class="market-remove-document"><input type="checkbox" name="remove_document">Rimuovi il PDF allegato</label>` : ""}</div>`;
       break;
     }
     case "sponsored-note":
@@ -1499,6 +1525,17 @@ function recipeEquivalenceWarning(item, perfumeName) {
 }
 
 function updatePreview() {
+  const marketForm = dialog.querySelector('form[data-form="market-record"]');
+  if (marketForm) {
+    const ml = marketForm.elements.fragrance_ml.value.trim();
+    const previousMl = marketForm.dataset.fragranceMl;
+    if ((previousMl !== undefined && previousMl !== ml) || (previousMl === undefined && !marketForm.elements.fragrance_100.value)) {
+      const value = Number(ml.replace(",","."));
+      marketForm.elements.fragrance_100.value = ml && Number.isFinite(value) && value >= 0
+        ? (Math.round(value * 100 * 1000000) / 1000000).toLocaleString("it-IT",{useGrouping:false,maximumFractionDigits:6,minimumFractionDigits:2}) : "";
+    }
+    marketForm.dataset.fragranceMl = ml;
+  }
   const singleSale = dialog.querySelector('form[data-form="private-sale"]');
   if (singleSale) {
     const total = privateSaleTotal(singleSale.elements.amount.value,singleSale.elements.quantity.value);
@@ -1619,6 +1656,11 @@ function formData(form) {
   const data = Object.fromEntries(new FormData(form));
   if (form.dataset.id) data.id = Number(form.dataset.id);
   if (data.unit) data.unit = Number(data.unit);
+  if (action === "market-record") {
+    data.supplier_id = Number(data.supplier_id);
+    data.remove_document = form.elements.remove_document?.checked ?? false;
+    delete data.market_pdf;
+  }
   if (action === "article") {
     data.scentora_perfume_id = data.scentora_perfume_id ? Number(data.scentora_perfume_id) : null;
     data.supplier_id = data.supplier_id ? Number(data.supplier_id) : null;
@@ -1827,6 +1869,19 @@ document.addEventListener("submit", async event => {
   errorBox.hidden = true;
   try {
     const data = formData(form);
+    if (action === "market-record") {
+      const file = form.elements.market_pdf.files[0];
+      if (file) {
+        if (!/\.pdf$/i.test(file.name) || file.size > 10 * 1024 * 1024) throw new Error("Seleziona un PDF di massimo 10 MB.");
+        data.document_name = file.name;
+        data.document_data = await new Promise((resolve,reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(",")[1]);
+          reader.onerror = () => reject(new Error("Impossibile leggere il PDF. Riprova."));
+          reader.readAsDataURL(file);
+        });
+      }
+    }
     if (["unload","unload-list"].includes(action)) data.return_components = submit.dataset.returnComponents === "true";
     await request(data.kind ? "contact" : action, data);
     if (dialog.open) dialog.close();
@@ -1842,6 +1897,8 @@ document.addEventListener("submit", async event => {
       "delete-purchase": "Acquisto eliminato.",
       "purchase-list": "Acquisti registrati e giacenze aggiornate.",
       "private-sale-list": "Vendite registrate e Cassa Cash aggiornata.",
+      "market-record": "Scheda mercato salvata.",
+      "delete-market-record": "Scheda mercato eliminata.",
       "equipment-list": "Attrezzi registrati.",
       "delete-article": "Articolo eliminato.",
       "delete-contact": "Scheda eliminata.",
@@ -2029,6 +2086,16 @@ document.addEventListener("click", async event => {
     const item = state.cash.find(row=>row.id===Number(id));
     if (!item) return;
     dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare il movimento?</h2></div><form data-form="delete-private-cash" data-id="${item.id}"><div class="dialog-content"><p>${item.kind === "sale" ? "Vendita privata · "+escape(item.name) : (item.direction === "in" ? "Entrata" : "Uscita")} · ${euro(item.amount)}</p><p>Il saldo della Cassa Cash sarà ricalcolato automaticamente.</p><p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}<button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
+    if (!dialog.open) dialog.showModal();
+  }
+  else if (action === "confirm-market") {
+    const item = state.market.find(row=>row.id === Number(id));
+    if (!item) return;
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare la scheda mercato?</h2></div>
+      <form data-form="delete-market-record" data-id="${item.id}"><div class="dialog-content">
+      <p>${shortDate(item.occurred_on)} · <strong>${escape(item.name)}</strong></p><p>La scheda e il PDF allegato saranno rimossi dall’archivio.</p>
+      <p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}
+      <button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
     if (!dialog.open) dialog.showModal();
   }
   else if (action === "confirm-sponsored-note") {
