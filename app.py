@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 36
+SCHEMA_VERSION = 37
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -313,6 +313,11 @@ def migrate_schema(db):
         db.execute("DROP TABLE market_documents")
         db.execute("ALTER TABLE market_documents_new RENAME TO market_documents")
         db.execute("CREATE INDEX market_document_record ON market_documents(record_id)")
+    if version < 37:
+        db.execute("""CREATE TABLE balance_movements (
+            id INTEGER PRIMARY KEY, direction TEXT NOT NULL CHECK(direction IN ('in','out')),
+            occurred_on TEXT NOT NULL, description TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0),
+            request_key TEXT UNIQUE, archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)))""")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -482,6 +487,10 @@ def state(db, user):
             FROM private_cash m LEFT JOIN contacts c ON c.id=m.client_id
             WHERE m.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
         "cash_balance": db.execute("SELECT COALESCE(SUM(CASE WHEN direction='in' THEN amount ELSE -amount END),0) FROM private_cash WHERE cancelled=0").fetchone()[0],
+        "balance": rows(db, """SELECT *,SUM(CASE WHEN direction='in' THEN amount ELSE -amount END)
+                                OVER (ORDER BY occurred_on,id ROWS UNBOUNDED PRECEDING) AS balance
+                                FROM balance_movements WHERE archived=0 ORDER BY occurred_on DESC,id DESC"""),
+        "balance_total": db.execute("SELECT COALESCE(SUM(CASE WHEN direction='in' THEN amount ELSE -amount END),0) FROM balance_movements WHERE archived=0").fetchone()[0],
         "market": market_state(db),
         "sponsored-notes": rows(db, "SELECT * FROM sponsored_notes WHERE archived=0 ORDER BY occurred_on DESC,id DESC"),
         "suppliers": rows(db, "SELECT * FROM contacts WHERE kind='supplier' AND archived=0 ORDER BY name COLLATE NOCASE,id"),
@@ -986,6 +995,37 @@ def delete_private_cash(db, data):
     record_id = integer(data.get("id"))
     get_row(db, "SELECT id FROM private_cash WHERE id=?", (record_id,))
     db.execute("UPDATE private_cash SET cancelled=1 WHERE id=?", (record_id,))
+
+
+def save_balance_movement(db, data):
+    record_id = data.get("id")
+    if record_id is not None:
+        get_row(db, "SELECT id FROM balance_movements WHERE id=? AND archived=0", (integer(record_id),))
+    direction = data.get("direction")
+    if direction not in ("in", "out"):
+        raise Problem("Seleziona Entrata o Uscita.")
+    value = amount(data.get("amount"), positive=True)
+    if value % CENT:
+        raise Problem("Inserisci un importo con al massimo due decimali.")
+    fields = {"direction": direction, "occurred_on": movement_date(data.get("data")),
+              "description": field(data, "description", 500), "amount": value}
+    if record_id is None:
+        key = data.get("request_key")
+        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
+            raise Problem("Riapri la maschera per registrare il movimento.")
+        previous = db.execute("SELECT * FROM balance_movements WHERE request_key=?", (key,)).fetchone()
+        if previous:
+            if previous["archived"] or any(previous[k] != v for k,v in fields.items()):
+                raise Problem("Il movimento è già stato registrato. Riapri la maschera.", "409 Conflict")
+            return
+        fields["request_key"] = key
+    replace_record(db, "balance_movements", record_id, fields)
+
+
+def delete_balance_movement(db, data):
+    record_id = integer(data.get("id"))
+    get_row(db, "SELECT id FROM balance_movements WHERE id=?", (record_id,))
+    db.execute("UPDATE balance_movements SET archived=1 WHERE id=?", (record_id,))
 
 
 def market_state(db):
@@ -1635,6 +1675,10 @@ def api(env, path, method):
             save_private_cash(db, data, "sale" if action == "private-sale" else "withdrawal")
         elif action == "delete-private-cash":
             delete_private_cash(db, data)
+        elif action == "balance-movement":
+            save_balance_movement(db, data)
+        elif action == "delete-balance-movement":
+            delete_balance_movement(db, data)
         elif action == "market-record":
             save_market_record(db, data)
         elif action == "delete-market-record":
