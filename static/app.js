@@ -644,11 +644,15 @@ function ecommerceSpent(orders) {
   return [...totals].map(([currency,amount]) => ecommerceMoney(amount,currency)).join(" · ") || "—";
 }
 
+const ecommercePayment = value => ({PAID:"Pagato",PENDING:"In attesa",AUTHORIZED:"Autorizzato",PARTIALLY_PAID:"Parzialmente pagato",PARTIALLY_REFUNDED:"Parzialmente rimborsato",REFUNDED:"Rimborsato",VOIDED:"Annullato",EXPIRED:"Scaduto"}[value] || value);
+const ecommerceStatus = order => order.cancelled_at ? "Annullato" : order.test ? "Test" : ({FULFILLED:"Evaso",UNFULFILLED:"Da evadere",PARTIALLY_FULFILLED:"Parzialmente evaso",FULFILLMENT_NOT_REQUIRED:"Evasione non richiesta"}[order.fulfillment_status] || order.fulfillment_status || "—");
+
 function ecommerceOrderCells(item) {
   return cell("Ordine",button(escape(item.number),`ecommerce-order:${item.id}`,"inline text-link"))
     + cell("Data",shortDate(item.occurred_on))
     + cell("Cliente",escape(item.customer_name || item.customer_email || "—"))
-    + cell("Pagamento",escape(item.payment_status))
+    + cell("Pagamento",escape(ecommercePayment(item.payment_status)))
+    + cell("Stato",escape(ecommerceStatus(item)))
     + cell("Totale ordine",ecommerceMoney(item.total,item.currency),"numeric");
 }
 
@@ -666,14 +670,14 @@ function openEcommerceOrder(id) {
   const lines = state["ecommerce-lines"].filter(item => item.order_id === id);
   const money = value => ecommerceMoney(value,order.currency);
   const fromCustomer = dialog.open && dialog.querySelector("[data-ecommerce-customer]");
-  ecommerceDialog("Ordine " + order.number,`<p>${shortDate(order.occurred_on)} · ${escape(order.customer_name || order.customer_email || "Cliente non associato")} · ${escape(order.payment_status)}</p>
+  ecommerceDialog("Ordine " + order.number,`<p>${shortDate(order.occurred_on)} · ${escape(order.customer_name || order.customer_email || "Cliente non associato")} · ${escape(ecommercePayment(order.payment_status))} · ${escape(ecommerceStatus(order))}</p>
     <div class="table-wrap" tabindex="0" role="region" aria-label="Prodotti dell’ordine">
-      <table><thead><tr><th scope="col">Profumo</th><th scope="col">SKU</th><th scope="col">Quantità</th><th scope="col">Prezzo unitario</th><th scope="col">Totale riga</th></tr></thead>
+      <table><thead><tr><th scope="col">Profumo</th><th scope="col">SKU</th><th scope="col">Quantità ordinata</th><th scope="col">Quantità attuale</th><th scope="col">Prezzo unitario</th><th scope="col">Totale riga Shopify</th></tr></thead>
       <tbody>${lines.map(item => `<tr>${cell("Profumo",escape(item.name))}${cell("SKU",escape(item.sku))}
-        ${cell("Quantità",number.format(item.quantity),"numeric")}${cell("Prezzo unitario",money(item.unit_price),"numeric")}
+        ${cell("Quantità ordinata",number.format(item.quantity),"numeric")}${cell("Quantità attuale",number.format(item.current_quantity ?? item.quantity),"numeric")}${cell("Prezzo unitario",money(item.unit_price),"numeric")}
         ${cell("Totale riga",money(item.total),"numeric")}</tr>`).join("")}</tbody></table>
     </div>
-    <dl class="analysis-metrics">${[["Totale ordine",order.total],["Incassato",order.paid],["Rimborsato",order.refunded],
+    <dl class="analysis-metrics">${[["Totale ordine",order.total],["Subtotale prodotti",order.subtotal],["Incassato",order.paid],["Rimborsato",order.refunded],
       ["Sconti",order.discount],["Spedizione",order.shipping],["IVA",order.taxes]].map(([label,value]) =>
       `<div><dt>${label}</dt><dd>${money(value)}</dd></div>`).join("")}</dl>`,
     fromCustomer ? button("Torna al cliente",`ecommerce-customer:${fromCustomer.dataset.ecommerceCustomer}`) : "");
@@ -685,6 +689,7 @@ function openEcommerceCustomer(id) {
   const orders = state["ecommerce-sales"].filter(order => order.customer_id === id);
   ecommerceDialog("Cliente · " + (customer.name || customer.email || "Shopify"),`<div data-ecommerce-customer="${id}">
     <p>${escape([customer.email,customer.phone].filter(Boolean).join(" · "))}</p>
+    <p>${escape([customer.address,customer.zip,customer.city,customer.province,customer.country].filter(Boolean).join(" · "))}</p>
     <p><strong>Totale speso · ${escape(ecommerceSpent(orders))}</strong></p>
     ${orders.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Ordini del cliente">
       <table><thead><tr><th scope="col">Ordine</th><th scope="col">Data</th><th scope="col">Cliente</th><th scope="col">Pagamento</th><th scope="col">Totale ordine</th></tr></thead>
@@ -849,7 +854,7 @@ function table(key, items, movementActions = key === "movements") {
     customers:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     suppliers:["Nome","Indirizzo","Città","Nazione","Telefono","Contabile","Azioni"],
     receipts:["Data","Cliente","Profumo","Importo","Note"],
-    "ecommerce-sales":["Ordine","Data","Cliente","Pagamento","Totale ordine"],
+    "ecommerce-sales":["Ordine","Data","Cliente","Pagamento","Stato","Totale ordine"],
     "ecommerce-customers":["Cliente","Email","Telefono","Ordini","Totale speso"],
     equipment:["Data","Descrizione","Costo Imponibile","Fornitore","Note","Azioni"],
     documents:["NUM. DOC","Data acquisto","Fornitore","Totale documento"],
