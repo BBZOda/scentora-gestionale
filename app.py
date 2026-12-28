@@ -12,7 +12,8 @@ from contextlib import closing
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -24,7 +25,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 37
+SCHEMA_VERSION = 38
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -318,6 +319,17 @@ def migrate_schema(db):
             id INTEGER PRIMARY KEY, direction TEXT NOT NULL CHECK(direction IN ('in','out')),
             occurred_on TEXT NOT NULL, description TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0),
             request_key TEXT UNIQUE, archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)))""")
+    if version < 38:
+        for column in ("address","city","zip","province","country","source_store"):
+            db.execute(f"ALTER TABLE ecommerce_customers ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        for column in ("fulfillment_status","cancelled_at","source_store","updated_at"):
+            db.execute(f"ALTER TABLE ecommerce_orders ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        db.execute("ALTER TABLE ecommerce_orders ADD COLUMN test INTEGER NOT NULL DEFAULT 0")
+        db.execute("ALTER TABLE ecommerce_orders ADD COLUMN subtotal INTEGER NOT NULL DEFAULT 0")
+        db.execute("ALTER TABLE ecommerce_order_lines ADD COLUMN source_line_id TEXT NOT NULL DEFAULT ''")
+        db.execute("ALTER TABLE ecommerce_order_lines ADD COLUMN current_quantity INTEGER NOT NULL DEFAULT 0")
+        db.execute("UPDATE ecommerce_order_lines SET current_quantity=quantity")
+        db.execute("CREATE TABLE shopify_import_batches (batch TEXT PRIMARY KEY,customers INTEGER NOT NULL,orders INTEGER NOT NULL,lines INTEGER NOT NULL)")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -1778,6 +1790,113 @@ def application(env, start_response):
     return [body]
 
 
+def import_shopify_records(db, data):
+    shop = data.get("shop", "")
+    if not isinstance(shop, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.myshopify\.com", shop):
+        raise Problem("Negozio Shopify non valido.")
+    customers, orders = data.get("customers"), data.get("orders")
+    if not isinstance(customers, list) or not isinstance(orders, list) or len(customers)>10000 or len(orders)>10000:
+        raise Problem("Dati di importazione non validi.")
+    batch = hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
+    existing = db.execute("SELECT customers,orders,lines FROM shopify_import_batches WHERE batch=?", (batch,)).fetchone()
+    if existing:
+        return {**dict(existing), "already_imported": True}
+    def source_id(value, resource):
+        if not isinstance(value, str) or not re.fullmatch(r"gid://shopify/" + resource + r"/[0-9]+", value):
+            raise Problem("Identificativo Shopify non valido.")
+        return value
+    def text_value(row, key, limit=500):
+        value = row.get(key, "")
+        if not isinstance(value, str) or len(value)>limit:
+            raise Problem("Testo Shopify non valido.")
+        return value
+    def monetary(row, key):
+        value = amount(row.get(key))
+        if value % CENT:
+            raise Problem("Importo Shopify con precisione non valida.")
+        return value
+    with db:
+        db.execute("SAVEPOINT shopify_import")
+        try:
+            for customer in customers:
+                sid = source_id(customer.get("id"),"Customer")
+                fields = {key:text_value(customer,key) for key in ("name","email","phone","address","city","zip","province","country")}
+                fields["source_store"] = shop
+                existing_customer = db.execute("SELECT id,source_store FROM ecommerce_customers WHERE source_customer_id=?", (sid,)).fetchone()
+                if existing_customer and existing_customer["source_store"] not in ("",shop):
+                    raise Problem("Cliente associato a un negozio diverso.")
+                if existing_customer:
+                    replace_record(db,"ecommerce_customers",existing_customer["id"],fields)
+                else:
+                    replace_record(db,"ecommerce_customers",None,{"source_customer_id":sid,**fields})
+            line_count = 0
+            perfume_names = {row["name"].casefold():row["id"] for row in rows(db,"SELECT id,name FROM perfumes")}
+            for order in orders:
+                sid = source_id(order.get("id"),"Order")
+                customer_id = None
+                if order.get("customer_id"):
+                    cid = source_id(order["customer_id"],"Customer")
+                    customer_id = get_row(db,"SELECT id FROM ecommerce_customers WHERE source_customer_id=? AND source_store=?", (cid,shop))["id"]
+                try:
+                    occurred = datetime.fromisoformat(order["created"].replace("Z","+00:00")).astimezone(ZoneInfo("Europe/Rome")).date().isoformat()
+                except (KeyError, ValueError, TypeError):
+                    raise Problem("Data ordine Shopify non valida.")
+                fields = {"number":text_value(order,"number",80),"occurred_on":occurred,"customer_id":customer_id,
+                          "currency":text_value(order,"currency",3),"payment_status":text_value(order,"payment_status",50),
+                          "fulfillment_status":text_value(order,"fulfillment_status",80),
+                          "cancelled_at":text_value(order,"cancelled_at",80),"updated_at":text_value(order,"updated",80),
+                          "source_store":shop,"test":int(order.get("test") is True)}
+                if fields["currency"] != "EUR":
+                    raise Problem("Questa importazione richiede ordini in EUR.")
+                fields.update({key:monetary(order,key) for key in ("total","subtotal","paid","refunded","shipping","taxes","discount")})
+                previous = db.execute("SELECT id,source_store,updated_at FROM ecommerce_orders WHERE source_order_id=?", (sid,)).fetchone()
+                if previous and previous["source_store"] not in ("",shop):
+                    raise Problem("Ordine associato a un negozio diverso.")
+                if previous and previous["updated_at"] and fields["updated_at"] < previous["updated_at"]:
+                    continue
+                oid = replace_record(db,"ecommerce_orders",previous["id"] if previous else None,fields if previous else {"source_order_id":sid,**fields})
+                lines = order.get("lines")
+                if not isinstance(lines,list) or len(lines)>1000:
+                    raise Problem("Righe ordine Shopify non valide.")
+                db.execute("DELETE FROM ecommerce_order_lines WHERE order_id=?", (oid,))
+                for line in lines:
+                    lid = source_id(line.get("id"),"LineItem")
+                    quantity = integer(line.get("quantity"))
+                    current = line.get("current_quantity")
+                    if type(current) is not int or not 0<=current<=quantity:
+                        raise Problem("Quantità residua Shopify non valida.")
+                    name = text_value(line,"name")
+                    normalized = re.split(r"\s+[–—-]\s+",name,maxsplit=1)[0].strip().casefold()
+                    replace_record(db,"ecommerce_order_lines",None,{"order_id":oid,"source_line_id":lid,
+                        "perfume_id":perfume_names.get(normalized),"sku":text_value(line,"sku",120),"name":name,
+                        "quantity":quantity,"current_quantity":current,"unit_price":monetary(line,"unit_price"),"total":monetary(line,"total")})
+                    line_count += 1
+            db.execute("INSERT INTO shopify_import_batches VALUES (?,?,?,?)",(batch,len(customers),len(orders),line_count))
+            db.execute("RELEASE shopify_import")
+        except Exception:
+            db.execute("ROLLBACK TO shopify_import")
+            db.execute("RELEASE shopify_import")
+            raise
+    return {"customers":len(customers),"orders":len(orders),"lines":line_count,"already_imported":False}
+
+
+def import_shopify_environment(path):
+    payload = os.getenv("SCENTORA_SHOPIFY_IMPORT")
+    if not payload:
+        return
+    data = json.loads(payload)
+    with closing(connect(path)) as db:
+        batch = hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
+        if not db.execute("SELECT 1 FROM shopify_import_batches WHERE batch=?", (batch,)).fetchone():
+            backup_path = Path(path).parent / ("shopify-prima-importazione-" + batch[:12] + ".sqlite")
+            if not backup_path.exists():
+                with closing(connect(backup_path)) as snapshot:
+                    db.backup(snapshot)
+                backup_path.chmod(0o600)
+        result = import_shopify_records(db,data)
+    print("Importazione Shopify: " + json.dumps(result), flush=True)
+
+
 def import_articles(path):
     payload = os.getenv("SCENTORA_ARTICLE_IMPORT")
     if not payload:
@@ -1867,6 +1986,7 @@ if not DEMO:
     import_perfumes(DB)
     apply_article_bulk_update(DB)
     reconcile_purchase_stock(DB)
+    import_shopify_environment(DB)
 
 if __name__ == "__main__":
     with make_server("0.0.0.0", int(os.getenv("PORT", "8000")), application) as server:
