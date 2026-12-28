@@ -1281,7 +1281,7 @@ function modal(action,id,keepEquivalences = false) {
           'inputmode="decimal" maxlength="22"')).join("")}</div>
         <label class="notes-field">Note<textarea name="notes" rows="4" maxlength="5000">${escape(item?.notes)}</textarea></label>
         <div class="market-document"><label>Aggiungi documenti PDF<input type="file" name="market_pdf" accept=".pdf,application/pdf" multiple></label>
-          <small>Fino a 6 documenti per scheda, massimo 10 MB ciascuno. I nuovi PDF si aggiungono a quelli già presenti.</small>
+          <small>Fino a 7 documenti per scheda, massimo 10 MB ciascuno. I nuovi PDF si aggiungono a quelli già presenti.</small>
           ${(item?.documents ?? []).map((doc,index) => `<div class="market-document-entry"><p><a class="button inline recipe-button"
             href="/api/market/${item.id}/documents/${doc.id}" target="_blank" rel="noopener">Apri PDF ${index + 1}</a> ${escape(doc.name)}</p>
             <label class="market-remove-document"><input type="checkbox" name="remove_documents" value="${doc.id}">Rimuovi questo PDF al salvataggio</label></div>`).join("")}</div>${item ? `<span data-market-existing="${(item.documents ?? []).length}" hidden></span>` : ""}`;
@@ -1896,7 +1896,7 @@ document.addEventListener("submit", async event => {
     if (action === "market-record") {
       const files = [...form.elements.market_pdf.files];
       const existing = Number(form.querySelector("[data-market-existing]")?.dataset.marketExisting || 0);
-      if (existing - data.remove_documents.length + files.length > 6) throw new Error("Puoi allegare al massimo 6 PDF per scheda.");
+      if (existing - data.remove_documents.length + files.length > 7) throw new Error("Puoi allegare al massimo 7 PDF per scheda.");
       data.documents = [];
       for (const file of files) {
         if (!/\.pdf$/i.test(file.name) || file.size > 10 * 1024 * 1024) throw new Error("Ogni documento deve essere un PDF di massimo 10 MB.");
