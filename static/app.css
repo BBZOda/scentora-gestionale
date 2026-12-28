@@ -634,3 +634,12 @@ dialog:has(form[data-form="private-sale-list"]), dialog:has(table[aria-label="Pr
 .private-sale-lines [data-sale-line-total] { min-width: 110px; white-space: nowrap; font-weight: 700; }
 #private-sales-total { margin-block: 16px; }
 table[aria-label="Vendita privata"] td[data-label="Cliente"] .text-link { padding-inline: 0; text-align: left; }
+
+/* Archivio dei costi di mercato e PDF. */
+dialog:has(form[data-form="market-record"]) { width: min(840px,calc(100% - 24px)); }
+.market-document { border: 1px solid var(--line); padding: 16px; border-radius: 12px; margin-top: 20px; background: #efe7db; }
+.market-document small { display: block; color: var(--muted); margin-top: 8px; }
+.market-remove-document { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.market-remove-document input { width: 18px; min-height: 18px; }
+table[aria-label="Gestione Mercato"] { min-width: 1330px; }
+table[aria-label="Gestione Mercato"] .numeric { white-space: nowrap; }
