@@ -838,7 +838,7 @@ function table(key, items, movementActions = key === "movements") {
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Valore a Costo Profumo","Note",...(movementActions ? ["Azioni"] : [])],
     "private-sales":["Data","Cliente","Profumo","Quantità","Prezzo unitario","Importo totale","Note","Azioni"],
     cash:["Data","Movimento","Descrizione","Cliente","Entrata","Uscita","Saldo progressivo","Note","Azioni"],
-    market:["Data","Fornitore","Fragranza x ml","Fragranza x 100 ml","Scatola","Etichette","Bottiglia","Riempimento","Bollino","Documento","Azioni"],
+    market:["Data","Fornitore","Fragranza x ml","Fragranza x 100 ml","Scatola","Etichette","Bottiglia","Riempimento","Bollino","Note","Documenti PDF","Azioni"],
     "sponsored-notes":["Data","Argomento","Descrizione","Note","Azioni"],
     clients:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     customers:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
@@ -912,7 +912,8 @@ function table(key, items, movementActions = key === "movements") {
       case "market":
         return cell("Data",shortDate(item.occurred_on)) + cell("Fornitore",`<strong>${name}</strong>`)
           + marketCostFields.map(([key,label]) => cell(label,unitEuro(item[key]),"numeric")).join("")
-          + cell("Documento",item.document_name ? `<a class="button inline recipe-button" href="/api/market/${item.id}/document" target="_blank" rel="noopener">Apri PDF</a>` : "—")
+          + cell("Note",escape(item.notes),"notes-cell")
+          + cell("Documenti PDF",(item.documents ?? []).map((doc,index) => `<a class="button inline recipe-button" href="/api/market/${item.id}/documents/${doc.id}" target="_blank" rel="noopener" title="${escape(doc.name)}">PDF ${index + 1}</a>`).join(" ") || "—")
           + cell("Azioni",button("Modifica",`market-record:${item.id}`,"inline recipe-button") + button("Elimina",`confirm-market:${item.id}`,"inline article-delete"),"row-actions");
       case "sponsored-notes":
         return cell("Data",shortDate(item.occurred_on)) + cell("Argomento",`<strong>${escape(item.subject)}</strong>`) + cell("Descrizione",escape(item.description),"notes-cell") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",button("MODIFICA","sponsored-note:"+item.id,"inline recipe-button") + button("ELIMINA","confirm-sponsored-note:"+item.id,"inline article-delete"),"row-actions");
@@ -1258,10 +1259,12 @@ function modal(action,id,keepEquivalences = false) {
         ${select("Fornitore","supplier_id",options(suppliers,item?.supplier_id))}
         ${marketCostFields.map(([key,label]) => input(label + " (€)",key,item ? String(item[key] / scale).replace(".",",") : "",
           'inputmode="decimal" maxlength="22"')).join("")}</div>
-        <div class="market-document"><label>Documento PDF<input type="file" name="market_pdf" accept=".pdf,application/pdf"></label>
-          <small>Un documento per scheda, massimo 10 MB. Scegli un nuovo PDF per sostituire quello esistente.</small>
-          ${item?.document_name ? `<p><a class="button inline recipe-button" href="/api/market/${item.id}/document" target="_blank" rel="noopener">Apri PDF</a> ${escape(item.document_name)}</p>
-          <label class="market-remove-document"><input type="checkbox" name="remove_document">Rimuovi il PDF allegato</label>` : ""}</div>`;
+        <label class="notes-field">Note<textarea name="notes" rows="4" maxlength="5000">${escape(item?.notes)}</textarea></label>
+        <div class="market-document"><label>Aggiungi documenti PDF<input type="file" name="market_pdf" accept=".pdf,application/pdf" multiple></label>
+          <small>Fino a 6 documenti per scheda, massimo 10 MB ciascuno. I nuovi PDF si aggiungono a quelli già presenti.</small>
+          ${(item?.documents ?? []).map((doc,index) => `<div class="market-document-entry"><p><a class="button inline recipe-button"
+            href="/api/market/${item.id}/documents/${doc.id}" target="_blank" rel="noopener">Apri PDF ${index + 1}</a> ${escape(doc.name)}</p>
+            <label class="market-remove-document"><input type="checkbox" name="remove_documents" value="${doc.id}">Rimuovi questo PDF al salvataggio</label></div>`).join("")}</div>${item ? `<span data-market-existing="${(item.documents ?? []).length}" hidden></span>` : ""}`;
       break;
     }
     case "sponsored-note":
@@ -1658,7 +1661,7 @@ function formData(form) {
   if (data.unit) data.unit = Number(data.unit);
   if (action === "market-record") {
     data.supplier_id = Number(data.supplier_id);
-    data.remove_document = form.elements.remove_document?.checked ?? false;
+    data.remove_documents = [...form.querySelectorAll('input[name="remove_documents"]:checked')].map(field => Number(field.value));
     delete data.market_pdf;
   }
   if (action === "article") {
@@ -1870,16 +1873,19 @@ document.addEventListener("submit", async event => {
   try {
     const data = formData(form);
     if (action === "market-record") {
-      const file = form.elements.market_pdf.files[0];
-      if (file) {
-        if (!/\.pdf$/i.test(file.name) || file.size > 10 * 1024 * 1024) throw new Error("Seleziona un PDF di massimo 10 MB.");
-        data.document_name = file.name;
-        data.document_data = await new Promise((resolve,reject) => {
+      const files = [...form.elements.market_pdf.files];
+      const existing = Number(form.querySelector("[data-market-existing]")?.dataset.marketExisting || 0);
+      if (existing - data.remove_documents.length + files.length > 6) throw new Error("Puoi allegare al massimo 6 PDF per scheda.");
+      data.documents = [];
+      for (const file of files) {
+        if (!/\.pdf$/i.test(file.name) || file.size > 10 * 1024 * 1024) throw new Error("Ogni documento deve essere un PDF di massimo 10 MB.");
+        const encoded = await new Promise((resolve,reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result).split(",")[1]);
           reader.onerror = () => reject(new Error("Impossibile leggere il PDF. Riprova."));
           reader.readAsDataURL(file);
         });
+        data.documents.push({name:file.name,data:encoded});
       }
     }
     if (["unload","unload-list"].includes(action)) data.return_components = submit.dataset.returnComponents === "true";
@@ -2093,7 +2099,7 @@ document.addEventListener("click", async event => {
     if (!item) return;
     dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare la scheda mercato?</h2></div>
       <form data-form="delete-market-record" data-id="${item.id}"><div class="dialog-content">
-      <p>${shortDate(item.occurred_on)} · <strong>${escape(item.name)}</strong></p><p>La scheda e il PDF allegato saranno rimossi dall’archivio.</p>
+      <p>${shortDate(item.occurred_on)} · <strong>${escape(item.name)}</strong></p><p>La scheda e i PDF allegati saranno rimossi dall’archivio.</p>
       <p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}
       <button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
     if (!dialog.open) dialog.showModal();
