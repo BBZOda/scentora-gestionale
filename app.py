@@ -1062,7 +1062,7 @@ def save_market_record(db, data):
     existing = rows(db, "SELECT id FROM market_documents WHERE record_id=?", (record_id,)) if record_id else []
     existing_ids = {row["id"] for row in existing}
     remove = data.get("remove_documents", [])
-    if not isinstance(remove, list) or len(remove) > 6:
+    if not isinstance(remove, list) or len(remove) > 7:
         raise Problem("Elenco documenti da rimuovere non valido.")
     remove_ids = {integer(value) for value in remove}
     if not remove_ids.issubset(existing_ids):
@@ -1075,8 +1075,8 @@ def save_market_record(db, data):
         remove_ids.update(sorted(existing_ids)[:1])
     if data.get("remove_document") is True:
         remove_ids.update(existing_ids)
-    if len(existing_ids - remove_ids) + len(documents) > 6:
-        raise Problem("Puoi allegare al massimo 6 PDF per scheda. Rimuovi un allegato prima di aggiungerne altri.")
+    if len(existing_ids - remove_ids) + len(documents) > 7:
+        raise Problem("Puoi allegare al massimo 7 PDF per scheda. Rimuovi un allegato prima di aggiungerne altri.")
     prepared = []
     for doc in documents:
         if not isinstance(doc, dict):
@@ -1574,7 +1574,7 @@ def api(env, path, method):
         if DEMO:
             upgrade_schema(db)
         if method == "POST":
-            data = read_json(env, 84_100_000 if path == "/api/market-record" else 410_000 if path == "/api/perfume-photo" else 100_000)
+            data = read_json(env, 98_100_000 if path == "/api/market-record" else 410_000 if path == "/api/perfume-photo" else 100_000)
             db.execute("BEGIN IMMEDIATE")
         if path == "/api/login" and method == "POST" and not DEMO:
             result, status, token = login(db, data, env.get("HTTP_X_RENDER_CLIENT_IP") or env.get("REMOTE_ADDR", ""))
