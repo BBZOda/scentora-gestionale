@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 34
+SCHEMA_VERSION = 35
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -295,6 +295,15 @@ def migrate_schema(db):
         db.execute("ALTER TABLE private_cash ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0)")
         db.execute("ALTER TABLE private_cash ADD COLUMN unit_amount INTEGER NOT NULL DEFAULT 0 CHECK(unit_amount >= 0)")
         db.execute("UPDATE private_cash SET unit_amount=amount")
+    if version < 35:
+        db.execute("""CREATE TABLE market_records (
+            id INTEGER PRIMARY KEY, occurred_on TEXT NOT NULL, supplier_id INTEGER NOT NULL REFERENCES contacts(id),
+            fragrance_ml INTEGER NOT NULL CHECK(fragrance_ml>=0), fragrance_100 INTEGER NOT NULL CHECK(fragrance_100>=0),
+            box_cost INTEGER NOT NULL CHECK(box_cost>=0), label_cost INTEGER NOT NULL CHECK(label_cost>=0),
+            bottle_cost INTEGER NOT NULL CHECK(bottle_cost>=0), filling_cost INTEGER NOT NULL CHECK(filling_cost>=0),
+            seal_cost INTEGER NOT NULL CHECK(seal_cost>=0), archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)))""")
+        db.execute("""CREATE TABLE market_documents (
+            record_id INTEGER PRIMARY KEY REFERENCES market_records(id), filename TEXT NOT NULL, contents BLOB NOT NULL)""")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -464,6 +473,10 @@ def state(db, user):
             FROM private_cash m LEFT JOIN contacts c ON c.id=m.client_id
             WHERE m.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
         "cash_balance": db.execute("SELECT COALESCE(SUM(CASE WHEN direction='in' THEN amount ELSE -amount END),0) FROM private_cash WHERE cancelled=0").fetchone()[0],
+        "market": rows(db, """SELECT m.*,c.name,doc.filename AS document_name
+                              FROM market_records m JOIN contacts c ON c.id=m.supplier_id
+                              LEFT JOIN market_documents doc ON doc.record_id=m.id
+                              WHERE m.archived=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
         "sponsored-notes": rows(db, "SELECT * FROM sponsored_notes WHERE archived=0 ORDER BY occurred_on DESC,id DESC"),
         "suppliers": rows(db, "SELECT * FROM contacts WHERE kind='supplier' AND archived=0 ORDER BY name COLLATE NOCASE,id"),
         "accounting": rows(db, """SELECT m.id,m.occurred_on,m.description,m.amount,m.contact_id,c.name AS contact,
@@ -969,6 +982,53 @@ def delete_private_cash(db, data):
     db.execute("UPDATE private_cash SET cancelled=1 WHERE id=?", (record_id,))
 
 
+def save_market_record(db, data):
+    record_id = data.get("id")
+    previous = None
+    if record_id is not None:
+        previous = get_row(db, "SELECT * FROM market_records WHERE id=? AND archived=0", (integer(record_id),))
+    supplier_id = integer(data.get("supplier_id"))
+    if previous is None or previous["supplier_id"] != supplier_id:
+        get_row(db, "SELECT id FROM contacts WHERE id=? AND kind='supplier' AND archived=0", (supplier_id,))
+    fields = {"occurred_on": movement_date(data.get("data")), "supplier_id": supplier_id}
+    for key in ("fragrance_ml", "box_cost", "label_cost", "bottle_cost", "filling_cost", "seal_cost"):
+        fields[key] = amount(data.get(key) or 0)
+    fields["fragrance_100"] = amount(data["fragrance_100"]) if data.get("fragrance_100") not in (None, "") else fields["fragrance_ml"] * 100
+    if fields["fragrance_100"] > MAX_VALUE:
+        raise Problem("Il costo fragranza per 100 ml supera il limite consentito.")
+    document = None
+    if "document_data" in data:
+        encoded = data["document_data"]
+        name = data.get("document_name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 200 or not name.lower().endswith(".pdf"):
+            raise Problem("Seleziona un documento PDF con un nome di massimo 200 caratteri.")
+        try:
+            if not isinstance(encoded, str) or len(encoded) > 14_000_000:
+                raise ValueError()
+            document = base64.b64decode(encoded, validate=True)
+            if not 0 < len(document) <= 10 * 1024 * 1024 or not document.startswith(b"%PDF-") or b"%%EOF" not in document[-2048:]:
+                raise ValueError()
+        except (ValueError, binascii.Error):
+            raise Problem("Documento non valido: carica un PDF di massimo 10 MB.")
+    remove = data.get("remove_document", False)
+    if type(remove) is not bool:
+        raise Problem("Opzione documento non valida.")
+    record_id = replace_record(db, "market_records", record_id, fields)
+    if document is not None:
+        db.execute("""INSERT INTO market_documents VALUES (?,?,?)
+                      ON CONFLICT(record_id) DO UPDATE SET filename=excluded.filename,contents=excluded.contents""",
+                   (record_id, name.strip(), document))
+    elif remove:
+        db.execute("DELETE FROM market_documents WHERE record_id=?", (record_id,))
+
+
+def delete_market_record(db, data):
+    record_id = integer(data.get("id"))
+    get_row(db, "SELECT id FROM market_records WHERE id=?", (record_id,))
+    db.execute("UPDATE market_records SET archived=1 WHERE id=?", (record_id,))
+    db.execute("DELETE FROM market_documents WHERE record_id=?", (record_id,))
+
+
 def save_sponsored_note(db, data):
     record_id = data.get("id")
     if record_id is not None:
@@ -1437,7 +1497,7 @@ def api(env, path, method):
         if DEMO:
             upgrade_schema(db)
         if method == "POST":
-            data = read_json(env, 410_000 if path == "/api/perfume-photo" else 100_000)
+            data = read_json(env, 14_100_000 if path == "/api/market-record" else 410_000 if path == "/api/perfume-photo" else 100_000)
             db.execute("BEGIN IMMEDIATE")
         if path == "/api/login" and method == "POST" and not DEMO:
             result, status, token = login(db, data, env.get("HTTP_X_RENDER_CLIENT_IP") or env.get("REMOTE_ADDR", ""))
@@ -1456,6 +1516,13 @@ def api(env, path, method):
             filename = f"scentora-backup-{date.today().isoformat()}.zip"
             headers.append(("Content-Disposition", f'attachment; filename="{filename}"'))
             return archive_backup(db), "200 OK", headers
+        market_pdf = re.fullmatch(r"/api/market/([1-9][0-9]{0,15})/document", path)
+        if market_pdf and method == "GET":
+            document = get_row(db, """SELECT d.contents FROM market_documents d
+                                     JOIN market_records m ON m.id=d.record_id WHERE m.id=? AND m.archived=0""",
+                               (int(market_pdf[1]),))
+            headers.append(("Content-Disposition", f'inline; filename="mercato-{market_pdf[1]}.pdf"'))
+            return bytes(document["contents"]), "200 OK", headers
         photo = re.fullmatch(r"/api/perfumes/([1-9][0-9]{0,15})/photo", path)
         if photo and method == "GET":
             row = get_row(db, "SELECT jpeg FROM perfume_photos WHERE perfume_id=?", (int(photo[1]),))
@@ -1529,6 +1596,10 @@ def api(env, path, method):
             save_private_cash(db, data, "sale" if action == "private-sale" else "withdrawal")
         elif action == "delete-private-cash":
             delete_private_cash(db, data)
+        elif action == "market-record":
+            save_market_record(db, data)
+        elif action == "delete-market-record":
+            delete_market_record(db, data)
         elif action == "sponsored-note":
             save_sponsored_note(db, data)
         elif action == "delete-sponsored-note":
@@ -1603,7 +1674,7 @@ def application(env, start_response):
             result, status, extra = api(env, path, method)
             headers.extend(extra)
             if isinstance(result, bytes):
-                mime = "image/jpeg" if path.endswith("/photo") else "application/zip"
+                mime = "application/pdf" if path.startswith("/api/market/") and path.endswith("/document") else "image/jpeg" if path.endswith("/photo") else "application/zip"
                 body = result
             else:
                 body = json.dumps(result, ensure_ascii=False).encode()
@@ -1618,7 +1689,7 @@ def application(env, start_response):
         logging.exception("Errore durante la richiesta")
         status = "500 Internal Server Error"
         body = json.dumps({"error": "Si è verificato un errore. Riprova."}).encode()
-    content_type = mime if mime in {"application/zip", "image/jpeg"} else mime + "; charset=utf-8"
+    content_type = mime if mime in {"application/zip", "image/jpeg", "application/pdf"} else mime + "; charset=utf-8"
     start_response(status, headers + [("Content-Type", content_type),
                                      ("Content-Length", str(len(body)))])
     return [body]
