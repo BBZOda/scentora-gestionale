@@ -16,6 +16,7 @@ const sections = {
   cash: ["Cassa Cash", "wallet"],
   "sponsored-notes": ["Note Sponsorizzate", "list"],
   market: ["Gestione Mercato", "list"],
+  balance: ["Gestione Bilancio", "wallet"],
   receipts: ["Incassi", "wallet"],
   "ecommerce-sales": ["Vendite E-commerce", "wallet"],
   "ecommerce-customers": ["Clienti E-commerce", "users"],
@@ -185,6 +186,7 @@ function dashboard() {
 }
 
 const settings = {
+  balance: ["Registra entrate e uscite e consulta il saldo.", "Nuovo movimento", "balance-movement", "Cerca per descrizione"],
   market: ["Archivia i costi dei fornitori e i documenti del mercato.", "Nuova scheda", "market-record", "Cerca per fornitore o documento"],
   "sponsored-notes": ["Archivia argomenti, descrizioni e note delle sponsorizzate.", "INSERIMENTO NUOVA NOTA", "sponsored-note", "Cerca per argomento, descrizione o note"],
   articles: ["Gestisci codici, costi e disponibilità di magazzino.", "Nuovo articolo", "article", "Cerca per codice, descrizione, fornitore o note"],
@@ -771,6 +773,7 @@ function listing(key) {
     ${canCreate && key !== "users" && key !== "movements" ? button(label,action,"primary","plus") : ""}
     ${key === "articles" ? button("Nuovo Acquisto","purchase","recipe-button","plus") : ""}
     ${key === "purchases" ? button("Acquisto a lista","purchase-list","recipe-button","plus") : ""}</div></div>
+    ${key === "balance" ? `<div class="equipment-total"><span>Saldo Bilancio</span><strong>${euro(state.balance_total)}</strong></div>` : ""}
     ${key === "cash" ? `<div class="equipment-total"><span>Saldo Cassa Cash</span><strong>${euro(state.cash_balance)}</strong></div>` : ""}
     ${key === "users" ? usersTabs(key) : ""}
     ${accountingSection(key) ? `<nav class="accounting-nav" aria-label="Gestione Contabilità">${["purchases","receipts"].map(tab =>
@@ -824,6 +827,7 @@ function table(key, items, movementActions = key === "movements") {
       movements:"I movimenti confermati compariranno qui.", units:"Aggiungi un’unità di misura.", users:"Crea il primo utente.",
       "private-sales":"Registra la prima vendita privata.", cash:"Nessun movimento di cassa.",
       "sponsored-notes":"Inserisci la prima nota sponsorizzata.",
+      balance:"Inserisci il primo movimento di entrata o uscita.",
       market:"Inserisci la prima scheda di mercato.",
       clients:"Aggiungi il primo cliente.", customers:"Aggiungi il primo cliente.", suppliers:"Aggiungi il primo fornitore.",
       "ecommerce-sales":"Gli ordini compariranno qui dopo l’importazione da Shopify.",
@@ -838,6 +842,7 @@ function table(key, items, movementActions = key === "movements") {
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Valore a Costo Profumo","Note",...(movementActions ? ["Azioni"] : [])],
     "private-sales":["Data","Cliente","Profumo","Quantità","Prezzo unitario","Importo totale","Note","Azioni"],
     cash:["Data","Movimento","Descrizione","Cliente","Entrata","Uscita","Saldo progressivo","Note","Azioni"],
+    balance:["Data","Movimento","Descrizione","Entrata","Uscita","Saldo progressivo","Azioni"],
     market:["Data","Fornitore","Fragranza x ml","Fragranza x 100 ml","Scatola","Etichette","Bottiglia","Riempimento","Bollino","Note","Documenti PDF","Azioni"],
     "sponsored-notes":["Data","Argomento","Descrizione","Note","Azioni"],
     clients:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
@@ -909,6 +914,13 @@ function table(key, items, movementActions = key === "movements") {
         if (key === "private-sales") return cell("Data",shortDate(item.occurred_on)) + cell("Cliente",button(escape(item.name),`client-purchases:${item.client_id}`,"inline text-link")) + cell("Profumo",escape(item.perfume_name || "—")) + cell("Quantità",number.format(item.quantity),"numeric") + cell("Prezzo unitario",euro(item.unit_amount),"numeric") + cell("Importo totale",euro(item.amount),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
         return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.kind === "sale" ? "Vendita privata" : item.direction === "in" ? "Entrata" : "Uscita") + cell("Descrizione",escape(item.description || (item.kind === "sale" ? "Vendita privata" : ""))) + cell("Cliente",item.kind === "sale" ? escape(item.name) : "—") + cell("Entrata",item.direction === "in" ? euro(item.amount) : "—","numeric") + cell("Uscita",item.direction === "out" ? euro(item.amount) : "—","numeric") + cell("Saldo progressivo",euro(item.balance),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
       }
+      case "balance":
+        return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.direction === "in" ? "ENTRATA" : "USCITA")
+          + cell("Descrizione",escape(item.description),"notes-cell")
+          + cell("Entrata",item.direction === "in" ? euro(item.amount) : "—","numeric")
+          + cell("Uscita",item.direction === "out" ? euro(item.amount) : "—","numeric")
+          + cell("Saldo progressivo",euro(item.balance),"numeric")
+          + cell("Azioni",button("Modifica",`balance-movement:${item.id}`,"inline recipe-button") + button("Elimina",`confirm-balance:${item.id}`,"inline article-delete"),"row-actions");
       case "market":
         return cell("Data",shortDate(item.occurred_on)) + cell("Fornitore",`<strong>${name}</strong>`)
           + marketCostFields.map(([key,label]) => cell(label,unitEuro(item[key]),"numeric")).join("")
@@ -1130,6 +1142,7 @@ function modal(action,id,keepEquivalences = false) {
     "private-sale":state["private-sales"], "cash-withdrawal":state.cash,
     "sponsored-note":state["sponsored-notes"],
     "market-record":state.market,
+    "balance-movement":state.balance,
     article:state.articles, stock:state.articles, perfume:state.perfumes,
     "perfume-card":state.perfumes, produce:state.perfumes, user:state.users, client:state.clients, customer:state.customers, supplier:state.suppliers,
   }[action] || []).find(record => record.id === id) : undefined;
@@ -1251,6 +1264,13 @@ function modal(action,id,keepEquivalences = false) {
         <label class="notes-field">Note<textarea name="notes" rows="3" maxlength="1000">${escape(item?.notes)}</textarea></label>`;
       break;
     }
+    case "balance-movement":
+      title = item ? "Modifica movimento Bilancio" : "Nuovo movimento Bilancio";
+      fields = `<div class="form-grid">${select("Movimento","direction",`<option value="in" ${!item || item.direction === "in" ? "selected" : ""}>ENTRATA</option><option value="out" ${item?.direction === "out" ? "selected" : ""}>USCITA</option>`)}
+        ${input("Data","data",item?.occurred_on || today.format(new Date()),'type="date" required')}
+        ${input("Descrizione","description",item?.description,'required maxlength="500"')}
+        ${input("Importo (€)","amount",item ? String(item.amount / scale).replace(".",",") : "",'inputmode="decimal" required maxlength="22"')}</div>`;
+      break;
     case "market-record": {
       title = item ? "Modifica scheda mercato" : "Nuova scheda mercato";
       const suppliers = [...state.suppliers];
@@ -1407,7 +1427,7 @@ function modal(action,id,keepEquivalences = false) {
         ${table("equivalents",state.equivalents ?? [])}
       </aside>`;
   }
-  if (action === "receipt" || action === "purchase" || action === "edit-purchase" || action === "purchase-list" || action === "equipment-list" || action === "produce-list" || action === "unload-list" || action === "unload" || action === "private-sale" || action === "private-sale-list" || action === "cash-withdrawal") {
+  if (action === "receipt" || action === "purchase" || action === "edit-purchase" || action === "purchase-list" || action === "equipment-list" || action === "produce-list" || action === "unload-list" || action === "unload" || action === "private-sale" || action === "private-sale-list" || action === "cash-withdrawal" || action === "balance-movement") {
     dialog.querySelector("form").dataset.requestKey = crypto.randomUUID();
   }
   if (action === "perfume") {
@@ -1659,6 +1679,7 @@ function formData(form) {
   const data = Object.fromEntries(new FormData(form));
   if (form.dataset.id) data.id = Number(form.dataset.id);
   if (data.unit) data.unit = Number(data.unit);
+  if (action === "balance-movement") data.request_key = form.dataset.requestKey;
   if (action === "market-record") {
     data.supplier_id = Number(data.supplier_id);
     data.remove_documents = [...form.querySelectorAll('input[name="remove_documents"]:checked')].map(field => Number(field.value));
@@ -1903,6 +1924,8 @@ document.addEventListener("submit", async event => {
       "delete-purchase": "Acquisto eliminato.",
       "purchase-list": "Acquisti registrati e giacenze aggiornate.",
       "private-sale-list": "Vendite registrate e Cassa Cash aggiornata.",
+      "balance-movement": "Movimento salvato e saldo aggiornato.",
+      "delete-balance-movement": "Movimento eliminato e saldo aggiornato.",
       "market-record": "Scheda mercato salvata.",
       "delete-market-record": "Scheda mercato eliminata.",
       "equipment-list": "Attrezzi registrati.",
@@ -2092,6 +2115,16 @@ document.addEventListener("click", async event => {
     const item = state.cash.find(row=>row.id===Number(id));
     if (!item) return;
     dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare il movimento?</h2></div><form data-form="delete-private-cash" data-id="${item.id}"><div class="dialog-content"><p>${item.kind === "sale" ? "Vendita privata · "+escape(item.name) : (item.direction === "in" ? "Entrata" : "Uscita")} · ${euro(item.amount)}</p><p>Il saldo della Cassa Cash sarà ricalcolato automaticamente.</p><p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}<button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
+    if (!dialog.open) dialog.showModal();
+  }
+  else if (action === "confirm-balance") {
+    const item = state.balance.find(row=>row.id === Number(id));
+    if (!item) return;
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare il movimento?</h2></div>
+      <form data-form="delete-balance-movement" data-id="${item.id}"><div class="dialog-content">
+      <p>${shortDate(item.occurred_on)} · ${item.direction === "in" ? "Entrata" : "Uscita"} · <strong>${euro(item.amount)}</strong></p>
+      <p>${escape(item.description)}</p><p>Il saldo sarà ricalcolato automaticamente.</p><p class="form-error" role="alert" hidden></p></div>
+      <div class="dialog-actions">${button("Annulla","close")}<button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
     if (!dialog.open) dialog.showModal();
   }
   else if (action === "confirm-market") {
