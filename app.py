@@ -24,7 +24,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 35
+SCHEMA_VERSION = 36
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -304,6 +304,15 @@ def migrate_schema(db):
             seal_cost INTEGER NOT NULL CHECK(seal_cost>=0), archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)))""")
         db.execute("""CREATE TABLE market_documents (
             record_id INTEGER PRIMARY KEY REFERENCES market_records(id), filename TEXT NOT NULL, contents BLOB NOT NULL)""")
+    if version < 36:
+        db.execute("ALTER TABLE market_records ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+        db.execute("""CREATE TABLE market_documents_new (
+            id INTEGER PRIMARY KEY, record_id INTEGER NOT NULL REFERENCES market_records(id),
+            filename TEXT NOT NULL, contents BLOB NOT NULL)""")
+        db.execute("INSERT INTO market_documents_new(record_id,filename,contents) SELECT record_id,filename,contents FROM market_documents")
+        db.execute("DROP TABLE market_documents")
+        db.execute("ALTER TABLE market_documents_new RENAME TO market_documents")
+        db.execute("CREATE INDEX market_document_record ON market_documents(record_id)")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -473,10 +482,7 @@ def state(db, user):
             FROM private_cash m LEFT JOIN contacts c ON c.id=m.client_id
             WHERE m.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
         "cash_balance": db.execute("SELECT COALESCE(SUM(CASE WHEN direction='in' THEN amount ELSE -amount END),0) FROM private_cash WHERE cancelled=0").fetchone()[0],
-        "market": rows(db, """SELECT m.*,c.name,doc.filename AS document_name
-                              FROM market_records m JOIN contacts c ON c.id=m.supplier_id
-                              LEFT JOIN market_documents doc ON doc.record_id=m.id
-                              WHERE m.archived=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
+        "market": market_state(db),
         "sponsored-notes": rows(db, "SELECT * FROM sponsored_notes WHERE archived=0 ORDER BY occurred_on DESC,id DESC"),
         "suppliers": rows(db, "SELECT * FROM contacts WHERE kind='supplier' AND archived=0 ORDER BY name COLLATE NOCASE,id"),
         "accounting": rows(db, """SELECT m.id,m.occurred_on,m.description,m.amount,m.contact_id,c.name AS contact,
@@ -982,6 +988,19 @@ def delete_private_cash(db, data):
     db.execute("UPDATE private_cash SET cancelled=1 WHERE id=?", (record_id,))
 
 
+def market_state(db):
+    records = rows(db, """SELECT m.*,c.name FROM market_records m JOIN contacts c ON c.id=m.supplier_id
+                         WHERE m.archived=0 ORDER BY m.occurred_on DESC,m.id DESC""")
+    documents = {}
+    for document in rows(db, """SELECT d.id,d.record_id,d.filename FROM market_documents d
+                                JOIN market_records m ON m.id=d.record_id WHERE m.archived=0 ORDER BY d.id"""):
+        documents.setdefault(document["record_id"], []).append({"id":document["id"], "name":document["filename"]})
+    for record in records:
+        record["documents"] = documents.get(record["id"], [])
+        record["document_name"] = " · ".join(doc["name"] for doc in record["documents"])
+    return records
+
+
 def save_market_record(db, data):
     record_id = data.get("id")
     previous = None
@@ -996,30 +1015,48 @@ def save_market_record(db, data):
     fields["fragrance_100"] = amount(data["fragrance_100"]) if data.get("fragrance_100") not in (None, "") else fields["fragrance_ml"] * 100
     if fields["fragrance_100"] > MAX_VALUE:
         raise Problem("Il costo fragranza per 100 ml supera il limite consentito.")
-    document = None
+    notes = data.get("notes", previous["notes"] if previous else "")
+    if not isinstance(notes, str) or len(notes) > 5000:
+        raise Problem("Le note possono contenere al massimo 5.000 caratteri.")
+    fields["notes"] = notes.strip()
+    existing = rows(db, "SELECT id FROM market_documents WHERE record_id=?", (record_id,)) if record_id else []
+    existing_ids = {row["id"] for row in existing}
+    remove = data.get("remove_documents", [])
+    if not isinstance(remove, list) or len(remove) > 6:
+        raise Problem("Elenco documenti da rimuovere non valido.")
+    remove_ids = {integer(value) for value in remove}
+    if not remove_ids.issubset(existing_ids):
+        raise Problem("Uno dei documenti non appartiene alla scheda.")
+    documents = data.get("documents", [])
+    if not isinstance(documents, list):
+        raise Problem("Elenco PDF non valido.")
     if "document_data" in data:
-        encoded = data["document_data"]
-        name = data.get("document_name")
+        documents = [{"name":data.get("document_name"), "data":data["document_data"]}]
+        remove_ids.update(sorted(existing_ids)[:1])
+    if data.get("remove_document") is True:
+        remove_ids.update(existing_ids)
+    if len(existing_ids - remove_ids) + len(documents) > 6:
+        raise Problem("Puoi allegare al massimo 6 PDF per scheda. Rimuovi un allegato prima di aggiungerne altri.")
+    prepared = []
+    for doc in documents:
+        if not isinstance(doc, dict):
+            raise Problem("Documento non valido.")
+        name, encoded = doc.get("name"), doc.get("data")
         if not isinstance(name, str) or not name.strip() or len(name) > 200 or not name.lower().endswith(".pdf"):
-            raise Problem("Seleziona un documento PDF con un nome di massimo 200 caratteri.")
+            raise Problem("Seleziona un PDF con un nome di massimo 200 caratteri.")
         try:
             if not isinstance(encoded, str) or len(encoded) > 14_000_000:
                 raise ValueError()
-            document = base64.b64decode(encoded, validate=True)
-            if not 0 < len(document) <= 10 * 1024 * 1024 or not document.startswith(b"%PDF-") or b"%%EOF" not in document[-2048:]:
+            contents = base64.b64decode(encoded, validate=True)
+            if not 0 < len(contents) <= 10 * 1024 * 1024 or not contents.startswith(b"%PDF-") or b"%%EOF" not in contents[-2048:]:
                 raise ValueError()
         except (ValueError, binascii.Error):
-            raise Problem("Documento non valido: carica un PDF di massimo 10 MB.")
-    remove = data.get("remove_document", False)
-    if type(remove) is not bool:
-        raise Problem("Opzione documento non valida.")
+            raise Problem("Documento non valido: ogni PDF deve essere di massimo 10 MB.")
+        prepared.append((name.strip(),contents))
     record_id = replace_record(db, "market_records", record_id, fields)
-    if document is not None:
-        db.execute("""INSERT INTO market_documents VALUES (?,?,?)
-                      ON CONFLICT(record_id) DO UPDATE SET filename=excluded.filename,contents=excluded.contents""",
-                   (record_id, name.strip(), document))
-    elif remove:
-        db.execute("DELETE FROM market_documents WHERE record_id=?", (record_id,))
+    db.executemany("DELETE FROM market_documents WHERE id=? AND record_id=?", ((doc_id,record_id) for doc_id in remove_ids))
+    db.executemany("INSERT INTO market_documents(record_id,filename,contents) VALUES (?,?,?)",
+                   ((record_id,name,contents) for name,contents in prepared))
 
 
 def delete_market_record(db, data):
@@ -1497,7 +1534,7 @@ def api(env, path, method):
         if DEMO:
             upgrade_schema(db)
         if method == "POST":
-            data = read_json(env, 14_100_000 if path == "/api/market-record" else 410_000 if path == "/api/perfume-photo" else 100_000)
+            data = read_json(env, 84_100_000 if path == "/api/market-record" else 410_000 if path == "/api/perfume-photo" else 100_000)
             db.execute("BEGIN IMMEDIATE")
         if path == "/api/login" and method == "POST" and not DEMO:
             result, status, token = login(db, data, env.get("HTTP_X_RENDER_CLIENT_IP") or env.get("REMOTE_ADDR", ""))
@@ -1516,12 +1553,14 @@ def api(env, path, method):
             filename = f"scentora-backup-{date.today().isoformat()}.zip"
             headers.append(("Content-Disposition", f'attachment; filename="{filename}"'))
             return archive_backup(db), "200 OK", headers
-        market_pdf = re.fullmatch(r"/api/market/([1-9][0-9]{0,15})/document", path)
+        market_pdf = re.fullmatch(r"/api/market/([1-9][0-9]{0,15})/(?:document|documents/([1-9][0-9]{0,15}))", path)
         if market_pdf and method == "GET":
             document = get_row(db, """SELECT d.contents FROM market_documents d
-                                     JOIN market_records m ON m.id=d.record_id WHERE m.id=? AND m.archived=0""",
-                               (int(market_pdf[1]),))
-            headers.append(("Content-Disposition", f'inline; filename="mercato-{market_pdf[1]}.pdf"'))
+                                     JOIN market_records m ON m.id=d.record_id
+                                     WHERE m.id=? AND m.archived=0 AND (? IS NULL OR d.id=?) ORDER BY d.id LIMIT 1""",
+                               (int(market_pdf[1]), int(market_pdf[2]) if market_pdf[2] else None,
+                                int(market_pdf[2]) if market_pdf[2] else None))
+            headers.append(("Content-Disposition", f'inline; filename="mercato-{market_pdf[1]}-{market_pdf[2] or "documento"}.pdf"'))
             return bytes(document["contents"]), "200 OK", headers
         photo = re.fullmatch(r"/api/perfumes/([1-9][0-9]{0,15})/photo", path)
         if photo and method == "GET":
@@ -1674,7 +1713,7 @@ def application(env, start_response):
             result, status, extra = api(env, path, method)
             headers.extend(extra)
             if isinstance(result, bytes):
-                mime = "application/pdf" if path.startswith("/api/market/") and path.endswith("/document") else "image/jpeg" if path.endswith("/photo") else "application/zip"
+                mime = "application/pdf" if path.startswith("/api/market/") else "image/jpeg" if path.endswith("/photo") else "application/zip"
                 body = result
             else:
                 body = json.dumps(result, ensure_ascii=False).encode()
