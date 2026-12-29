@@ -653,7 +653,10 @@ function ecommerceOrderCells(item) {
     + cell("Cliente",escape(item.customer_name || item.customer_email || "—"))
     + cell("Pagamento",escape(ecommercePayment(item.payment_status)))
     + cell("Stato",escape(ecommerceStatus(item)))
-    + cell("Totale ordine",ecommerceMoney(item.total,item.currency),"numeric");
+    + cell("Totale ordine",ecommerceMoney(item.total,item.currency),"numeric")
+    + cell("Azioni",item.balance_movement_id ? '<span class="stock">Passato</span>'
+      : item.cancelled_at || item.test || item.total <= 0 ? "—"
+      : button("PASSA",`pass-ecommerce:${item.id}`,"inline recipe-button"),"row-actions");
 }
 
 function ecommerceDialog(title,content,back = "") {
@@ -692,7 +695,7 @@ function openEcommerceCustomer(id) {
     <p>${escape([customer.address,customer.zip,customer.city,customer.province,customer.country].filter(Boolean).join(" · "))}</p>
     <p><strong>Totale speso · ${escape(ecommerceSpent(orders))}</strong></p>
     ${orders.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Ordini del cliente">
-      <table><thead><tr><th scope="col">Ordine</th><th scope="col">Data</th><th scope="col">Cliente</th><th scope="col">Pagamento</th><th scope="col">Totale ordine</th></tr></thead>
+      <table><thead><tr><th scope="col">Ordine</th><th scope="col">Data</th><th scope="col">Cliente</th><th scope="col">Pagamento</th><th scope="col">Stato</th><th scope="col">Totale ordine</th><th scope="col">Azioni</th></tr></thead>
       <tbody>${orders.map(order => `<tr>${ecommerceOrderCells(order)}</tr>`).join("")}</tbody></table>
     </div>` : "<p>Nessun ordine collegato.</p>"}</div>`);
 }
@@ -854,7 +857,7 @@ function table(key, items, movementActions = key === "movements") {
     customers:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
     suppliers:["Nome","Indirizzo","Città","Nazione","Telefono","Contabile","Azioni"],
     receipts:["Data","Cliente","Profumo","Importo","Note"],
-    "ecommerce-sales":["Ordine","Data","Cliente","Pagamento","Stato","Totale ordine"],
+    "ecommerce-sales":["Ordine","Data","Cliente","Pagamento","Stato","Totale ordine","Azioni"],
     "ecommerce-customers":["Cliente","Email","Telefono","Ordini","Totale speso"],
     equipment:["Data","Descrizione","Costo Imponibile","Fornitore","Note","Azioni"],
     documents:["NUM. DOC","Data acquisto","Fornitore","Totale documento"],
@@ -1931,6 +1934,7 @@ document.addEventListener("submit", async event => {
       "delete-purchase": "Acquisto eliminato.",
       "purchase-list": "Acquisti registrati e giacenze aggiornate.",
       "private-sale-list": "Vendite registrate e Cassa Cash aggiornata.",
+      "pass-ecommerce-balance": "Entrata registrata in Gestione Bilancio.",
       "balance-movement": "Movimento salvato e saldo aggiornato.",
       "delete-balance-movement": "Movimento eliminato e saldo aggiornato.",
       "market-record": "Scheda mercato salvata.",
@@ -2122,6 +2126,19 @@ document.addEventListener("click", async event => {
     const item = state.cash.find(row=>row.id===Number(id));
     if (!item) return;
     dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare il movimento?</h2></div><form data-form="delete-private-cash" data-id="${item.id}"><div class="dialog-content"><p>${item.kind === "sale" ? "Vendita privata · "+escape(item.name) : (item.direction === "in" ? "Entrata" : "Uscita")} · ${euro(item.amount)}</p><p>Il saldo della Cassa Cash sarà ricalcolato automaticamente.</p><p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}<button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
+    if (!dialog.open) dialog.showModal();
+  }
+  else if (action === "pass-ecommerce") {
+    const item = state["ecommerce-sales"].find(order => order.id === Number(id));
+    if (!item) return;
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Passa in Gestione Bilancio</h2></div>
+      <form data-form="pass-ecommerce-balance" data-id="${item.id}"><div class="dialog-content">
+      <div class="delete-summary"><strong>${escape(item.number)} · ${ecommerceMoney(item.total,item.currency)}</strong>
+      <small>${shortDate(item.occurred_on)} · ${escape(item.customer_name || item.customer_email || "Cliente Shopify")}</small></div>
+      <p>Verrà creata un’ENTRATA con il cliente nella descrizione e il numero d’ordine in N.ORD-SHOPI.</p>
+      ${item.payment_status === "PENDING" ? '<p><strong>Il pagamento Shopify risulta ancora in attesa.</strong></p>' : ""}
+      <p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}
+      <button class="button primary" type="submit">Conferma PASSA</button></div></form>`;
     if (!dialog.open) dialog.showModal();
   }
   else if (action === "confirm-balance") {
