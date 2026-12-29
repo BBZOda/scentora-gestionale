@@ -764,6 +764,24 @@ function openStockValue() {
   dialog.showModal();
 }
 
+let shopifySyncRunning = false;
+async function syncShopify() {
+  if (shopifySyncRunning) return;
+  shopifySyncRunning = true;
+  render();
+  try {
+    const result = await request("shopify-sync", {});
+    await refresh();
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Shopify sincronizzato</h2>${button("Chiudi","close")}</div>
+      <div class="dialog-content"><p>Clienti letti: <strong>${result.customers}</strong> · Nuovi: <strong>${result.new_customers}</strong></p>
+      <p>Ordini letti: <strong>${result.orders}</strong> · Nuovi: <strong>${result.new_orders}</strong></p>
+      <p>I dati già presenti sono aggiornati senza duplicati. I movimenti di Bilancio si registrano con il pulsante PASSA.</p></div>
+      <div class="dialog-actions">${button("Chiudi","close","primary")}</div>`;
+    if (!dialog.open) dialog.showModal();
+  } catch (error) { notify(error.message); }
+  finally { shopifySyncRunning = false; render(); }
+}
+
 function listing(key) {
   const [description,label,action,placeholder] = settings[key];
   const canCreate = !["equivalents","documents","ecommerce-sales","ecommerce-customers"].includes(key) && (!["units","vat_codes"].includes(key) || state.user.role === "admin");
@@ -778,10 +796,12 @@ function listing(key) {
       + button("Carica profumo","produce","perfume-load") : ""}
     ${key === "articles" ? button("VALORE MAGAZZINO","stock-value","perfume-load") : ""}
     ${button("STAMPA","print-page","recipe-button")}
+    ${["ecommerce-sales","ecommerce-customers"].includes(key) && state.user.role === "admin" && !state.demo ? `<button type="button" class="button perfume-load" data-action="shopify-sync" ${shopifySyncRunning ? 'disabled aria-busy="true"' : ''}>${shopifySyncRunning ? "Sincronizzazione…" : "Sincronizza Shopify"}</button>` : ""}
     ${canCreate && key !== "users" && key !== "movements" ? button(label,action,"primary","plus") : ""}
     ${key === "articles" ? button("Nuovo Acquisto","purchase","recipe-button","plus") : ""}
     ${key === "purchases" ? button("Acquisto a lista","purchase-list","recipe-button","plus") : ""}</div></div>
     ${key === "balance" ? `<div class="equipment-total"><span>Saldo Bilancio</span><strong>${euro(state.balance_total)}</strong></div>` : ""}
+    ${["ecommerce-sales","ecommerce-customers"].includes(key) && state.shopify_sync ? `<p>${state.shopify_sync.last_sync ? `Ultima sincronizzazione: ${escape(new Date(state.shopify_sync.last_sync).toLocaleString("it-IT"))}` : state.shopify_sync.configured ? "Collegamento Shopify configurato. Premi Sincronizza Shopify per aggiornare clienti e ordini." : "Collegamento Shopify da configurare sul server."}</p>` : ""}
     ${key === "cash" ? `<div class="equipment-total"><span>Saldo Cassa Cash</span><strong>${euro(state.cash_balance)}</strong></div>` : ""}
     ${key === "users" ? usersTabs(key) : ""}
     ${accountingSection(key) ? `<nav class="accounting-nav" aria-label="Gestione Contabilità">${["purchases","receipts"].map(tab =>
@@ -2092,7 +2112,8 @@ document.addEventListener("click", async event => {
       updatePreview();
       dialog.querySelector('[data-action="add-line"]').focus();
     } else notify("La distinta deve contenere almeno un articolo.");
-  } else if (action === "refresh") await refresh();
+  } else if (action === "shopify-sync") await syncShopify();
+  else if (action === "refresh") await refresh();
   else if (action === "logout") {
     try { await request("logout",{}); renderLogin(); }
     catch (error) { notify(error.message); }
@@ -2304,3 +2325,4 @@ document.addEventListener("change",event=>{
   modal("client");
 });
 dialog.addEventListener("cancel",event=>{if(privateSaleDraft){event.preventDefault();restorePrivateSale(false);}});
+
