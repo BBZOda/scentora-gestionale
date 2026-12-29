@@ -25,7 +25,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 40
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -332,6 +332,9 @@ def migrate_schema(db):
         db.execute("CREATE TABLE shopify_import_batches (batch TEXT PRIMARY KEY,customers INTEGER NOT NULL,orders INTEGER NOT NULL,lines INTEGER NOT NULL)")
     if version < 39:
         db.execute("ALTER TABLE balance_movements ADD COLUMN shopify_order TEXT NOT NULL DEFAULT ''")
+    if version < 40:
+        db.execute("ALTER TABLE balance_movements ADD COLUMN ecommerce_order_id INTEGER REFERENCES ecommerce_orders(id)")
+        db.execute("CREATE UNIQUE INDEX balance_ecommerce_order ON balance_movements(ecommerce_order_id) WHERE archived=0 AND ecommerce_order_id IS NOT NULL")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -516,7 +519,8 @@ def state(db, user):
                                   WHERE d.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
         "scenarios": rows(db, "SELECT id,perfume_id,name,price,extras FROM cost_scenarios ORDER BY name_key"),
         "ecommerce-customers": rows(db, "SELECT * FROM ecommerce_customers ORDER BY name COLLATE NOCASE,id"),
-        "ecommerce-sales": rows(db, """SELECT o.*,c.name AS customer_name,c.email AS customer_email
+        "ecommerce-sales": rows(db, """SELECT o.*,c.name AS customer_name,c.email AS customer_email,
+                                      (SELECT b.id FROM balance_movements b WHERE b.ecommerce_order_id=o.id AND b.archived=0) AS balance_movement_id
                                       FROM ecommerce_orders o LEFT JOIN ecommerce_customers c ON c.id=o.customer_id
                                       ORDER BY o.occurred_on DESC,o.id DESC"""),
         "ecommerce-lines": rows(db, "SELECT * FROM ecommerce_order_lines ORDER BY order_id,id"),
@@ -1009,6 +1013,29 @@ def delete_private_cash(db, data):
     record_id = integer(data.get("id"))
     get_row(db, "SELECT id FROM private_cash WHERE id=?", (record_id,))
     db.execute("UPDATE private_cash SET cancelled=1 WHERE id=?", (record_id,))
+
+
+def pass_ecommerce_to_balance(db, data):
+    order_id = integer(data.get("id"))
+    previous = db.execute("SELECT id FROM balance_movements WHERE ecommerce_order_id=? AND archived=0", (order_id,)).fetchone()
+    if previous:
+        return
+    order = get_row(db, """SELECT o.*,c.name AS customer_name,c.email AS customer_email
+                            FROM ecommerce_orders o LEFT JOIN ecommerce_customers c ON c.id=o.customer_id WHERE o.id=?""", (order_id,))
+    if order["cancelled_at"] or order["test"] or order["total"] <= 0:
+        raise Problem("Questo ordine è annullato, di prova o senza importo e non può essere passato al Bilancio.")
+    if order["currency"] != "EUR":
+        raise Problem("Il Bilancio accetta soltanto importi in euro.")
+    matching = rows(db, "SELECT id,direction,amount FROM balance_movements WHERE archived=0 AND trim(shopify_order,' #')=?", (order["number"].strip(" #"),))
+    if matching:
+        if len(matching) != 1 or matching[0]["direction"] != "in" or matching[0]["amount"] != order["total"]:
+            raise Problem("Esiste già un movimento Bilancio con questo numero ordine. Verifica gli importi prima di procedere.", "409 Conflict")
+        db.execute("UPDATE balance_movements SET ecommerce_order_id=? WHERE id=?", (order_id,matching[0]["id"]))
+        return
+    description = order["customer_name"] or order["customer_email"] or "Cliente Shopify"
+    replace_record(db, "balance_movements", None, {
+        "direction":"in", "occurred_on":order["occurred_on"], "description":description,
+        "amount":order["total"], "shopify_order":order["number"], "ecommerce_order_id":order_id})
 
 
 def save_balance_movement(db, data):
@@ -1692,6 +1719,8 @@ def api(env, path, method):
             save_private_cash(db, data, "sale" if action == "private-sale" else "withdrawal")
         elif action == "delete-private-cash":
             delete_private_cash(db, data)
+        elif action == "pass-ecommerce-balance":
+            pass_ecommerce_to_balance(db, data)
         elif action == "balance-movement":
             save_balance_movement(db, data)
         elif action == "delete-balance-movement":
