@@ -186,7 +186,7 @@ function dashboard() {
 }
 
 const settings = {
-  balance: ["Registra entrate e uscite e consulta il saldo.", "Nuovo movimento", "balance-movement", "Cerca per descrizione"],
+  balance: ["Registra entrate e uscite e consulta il saldo.", "Nuovo movimento", "balance-movement", "Cerca per descrizione o N.ORD-SHOPI"],
   market: ["Archivia i costi dei fornitori e i documenti del mercato.", "Nuova scheda", "market-record", "Cerca per fornitore o documento"],
   "sponsored-notes": ["Archivia argomenti, descrizioni e note delle sponsorizzate.", "INSERIMENTO NUOVA NOTA", "sponsored-note", "Cerca per argomento, descrizione o note"],
   articles: ["Gestisci codici, costi e disponibilità di magazzino.", "Nuovo articolo", "article", "Cerca per codice, descrizione, fornitore o note"],
@@ -806,7 +806,7 @@ function filtered(key) {
   const term = query.trim().toLocaleLowerCase("it");
   const matches = entries.filter(item => (!filterDate || item.occurred_on === filterDate) && [item.document_number,item.name,item.code,item.actor,item.city,item.country,item.phone,
     item.number,item.customer_name,item.customer_email,item.email,
-    item.contact,item.subject,item.description,item.notes,item.perfume_name,item.document_name,
+    item.contact,item.subject,item.description,item.notes,item.perfume_name,item.document_name,item.shopify_order,
     key === "articles" ? state.suppliers.find(supplier => supplier.id === item.supplier_id)?.name : undefined].some(value =>
     String(value ?? "").toLocaleLowerCase("it").includes(term)));
   if (key === "articles" && articlePerfumeOrder) {
@@ -847,7 +847,7 @@ function table(key, items, movementActions = key === "movements") {
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Valore a Costo Profumo","Note",...(movementActions ? ["Azioni"] : [])],
     "private-sales":["Data","Cliente","Profumo","Quantità","Prezzo unitario","Importo totale","Note","Azioni"],
     cash:["Data","Movimento","Descrizione","Cliente","Entrata","Uscita","Saldo progressivo","Note","Azioni"],
-    balance:["Data","Movimento","Descrizione","Entrata","Uscita","Saldo progressivo","Azioni"],
+    balance:["Data","Movimento","N.ORD-SHOPI","Descrizione","Entrata","Uscita","Saldo progressivo","Azioni"],
     market:["Data","Fornitore","Fragranza x ml","Fragranza x 100 ml","Scatola","Etichette","Bottiglia","Riempimento","Bollino","Note","Documenti PDF","Azioni"],
     "sponsored-notes":["Data","Argomento","Descrizione","Note","Azioni"],
     clients:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
@@ -921,6 +921,7 @@ function table(key, items, movementActions = key === "movements") {
       }
       case "balance":
         return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.direction === "in" ? "ENTRATA" : "USCITA")
+          + cell("N.ORD-SHOPI",escape(item.shopify_order))
           + cell("Descrizione",escape(item.description),"notes-cell")
           + cell("Entrata",item.direction === "in" ? euro(item.amount) : "—","numeric")
           + cell("Uscita",item.direction === "out" ? euro(item.amount) : "—","numeric")
@@ -1273,6 +1274,7 @@ function modal(action,id,keepEquivalences = false) {
       title = item ? "Modifica movimento Bilancio" : "Nuovo movimento Bilancio";
       fields = `<div class="form-grid">${select("Movimento","direction",`<option value="in" ${!item || item.direction === "in" ? "selected" : ""}>ENTRATA</option><option value="out" ${item?.direction === "out" ? "selected" : ""}>USCITA</option>`)}
         ${input("Data","data",item?.occurred_on || today.format(new Date()),'type="date" required')}
+        ${input("N.ORD-SHOPI","shopify_order",item?.shopify_order,'maxlength="80"')}
         ${input("Descrizione","description",item?.description,'required maxlength="500"')}
         ${input("Importo (€)","amount",item ? String(item.amount / scale).replace(".",",") : "",'inputmode="decimal" required maxlength="22"')}</div>`;
       break;
