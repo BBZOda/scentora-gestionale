@@ -18,6 +18,10 @@ from decimal import Decimal, InvalidOperation
 from http.cookies import SimpleCookie
 from pathlib import Path
 from time import time
+from threading import Lock
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.parse import urlencode
+from urllib.error import HTTPError, URLError
 from wsgiref.simple_server import make_server
 
 ROOT = Path(__file__).resolve().parent
@@ -25,7 +29,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 40
+SCHEMA_VERSION = 41
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -335,6 +339,8 @@ def migrate_schema(db):
     if version < 40:
         db.execute("ALTER TABLE balance_movements ADD COLUMN ecommerce_order_id INTEGER REFERENCES ecommerce_orders(id)")
         db.execute("CREATE UNIQUE INDEX balance_ecommerce_order ON balance_movements(ecommerce_order_id) WHERE archived=0 AND ecommerce_order_id IS NOT NULL")
+    if version < 41:
+        db.execute("CREATE TABLE shopify_sync_state (shop TEXT PRIMARY KEY, completed_at TEXT NOT NULL)")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -487,6 +493,7 @@ def state(db, user):
     return {
         "user": dict(user),
         "demo": DEMO,
+        "shopify_sync": {"configured": shopify_configured(), "last_sync": shopify_last_sync(db)},
         "articles": rows(db, "SELECT * FROM articles WHERE archived=0 ORDER BY name COLLATE NOCASE"),
         "equivalents": EQUIVALENCES,
         "vat_codes": rows(db, "SELECT id,rate,printf('%g%%',rate/100.0) AS name FROM vat_codes WHERE archived=0 ORDER BY rate DESC"),
@@ -1619,7 +1626,8 @@ def api(env, path, method):
             upgrade_schema(db)
         if method == "POST":
             data = read_json(env, 98_100_000 if path == "/api/market-record" else 410_000 if path == "/api/perfume-photo" else 100_000)
-            db.execute("BEGIN IMMEDIATE")
+            if path != "/api/shopify-sync":
+                db.execute("BEGIN IMMEDIATE")
         if path == "/api/login" and method == "POST" and not DEMO:
             result, status, token = login(db, data, env.get("HTTP_X_RENDER_CLIENT_IP") or env.get("REMOTE_ADDR", ""))
             if token:
@@ -1673,6 +1681,10 @@ def api(env, path, method):
         if method != "POST":
             raise Problem("Pagina non trovata.", "404 Not Found")
         action = path.removeprefix("/api/")
+        if action == "shopify-sync":
+            if DEMO or user["role"] != "admin":
+                raise Problem("Sincronizzazione riservata agli amministratori del gestionale.", "403 Forbidden")
+            return sync_shopify(db), "200 OK", headers
         if action == "simulate-production-list":
             return simulate_production_list(db, data), "200 OK", headers
         if action == "cost-scenario":
@@ -1914,6 +1926,204 @@ def import_shopify_records(db, data):
     return {"customers":len(customers),"orders":len(orders),"lines":line_count,"already_imported":False}
 
 
+SHOPIFY_TOKEN = {}
+SHOPIFY_LOCK = Lock()
+
+
+def shopify_configured():
+    return all(os.getenv(key, "").strip() for key in ("SHOPIFY_SHOP", "SHOPIFY_CLIENT_ID", "SHOPIFY_CLIENT_SECRET"))
+
+
+def shopify_shop():
+    shop = os.getenv("SHOPIFY_SHOP", "").strip().lower()
+    if "." not in shop:
+        shop += ".myshopify.com"
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.myshopify\.com", shop):
+        raise Problem("Controlla SHOPIFY_SHOP sul server: deve essere il dominio myshopify.com del negozio.")
+    return shop
+
+
+def shopify_last_sync(db):
+    if not shopify_configured():
+        return None
+    try:
+        row = db.execute("SELECT completed_at FROM shopify_sync_state WHERE shop=?", (shopify_shop(),)).fetchone()
+        return row[0] if row else None
+    except Problem:
+        return None
+
+
+class ShopifyNoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def shopify_http(url, data, headers):
+    request = Request(url, data=data, headers=headers, method="POST")
+    try:
+        with build_opener(ShopifyNoRedirect()).open(request, timeout=20) as response:
+            raw = response.read(10_000_001)
+        if len(raw) > 10_000_000:
+            raise Problem("Risposta Shopify troppo grande. Nessun dato importato.")
+        result = json.loads(raw)
+        if not isinstance(result, dict):
+            raise ValueError()
+        return result
+    except HTTPError as error:
+        if error.code == 401:
+            SHOPIFY_TOKEN.clear()
+            raise Problem("Shopify non autorizza il collegamento. Verifica ID client, segreto client e installazione dell’app nel negozio.")
+        if error.code == 403:
+            raise Problem("Shopify nega l’accesso: verifica i permessi read_orders e read_customers e l’accesso ai dati dei clienti.")
+        if error.code == 429:
+            raise Problem("Shopify ha raggiunto il limite di richieste. Riprova tra un minuto.")
+        raise Problem("Collegamento Shopify non riuscito (HTTP " + str(error.code) + "). Riprova o verifica la configurazione dell’app.")
+    except (URLError, TimeoutError, OSError):
+        raise Problem("Shopify non risponde. Riprova tra qualche minuto.")
+    except (ValueError, UnicodeError):
+        raise Problem("Risposta Shopify non valida. Nessun dato importato.")
+
+
+def shopify_graphql(query, variables=None):
+    if not shopify_configured():
+        raise Problem("Collegamento Shopify da configurare sul server.")
+    shop = shopify_shop()
+    if SHOPIFY_TOKEN.get("shop") != shop or SHOPIFY_TOKEN.get("expires", 0) <= time():
+        token = shopify_http("https://" + shop + "/admin/oauth/access_token", urlencode({
+            "grant_type": "client_credentials", "client_id": os.environ["SHOPIFY_CLIENT_ID"].strip(),
+            "client_secret": os.environ["SHOPIFY_CLIENT_SECRET"].strip()}).encode(),
+            {"Content-Type": "application/x-www-form-urlencoded"})
+        scopes = set(token.get("scope", "").split(","))
+        if not token.get("access_token") or not {"read_orders", "read_customers"}.issubset(scopes):
+            raise Problem("L’app Shopify deve avere i permessi read_orders e read_customers. Aggiorna la versione e l’installazione.")
+        SHOPIFY_TOKEN.update(shop=shop, value=token["access_token"], expires=time()+int(token.get("expires_in", 0))-120)
+    result = shopify_http("https://" + shop + "/admin/api/2026-10/graphql.json",
+        json.dumps({"query":query,"variables":variables or {}}).encode(),
+        {"Content-Type":"application/json", "X-Shopify-Access-Token":SHOPIFY_TOKEN["value"]})
+    if result.get("errors"):
+        codes = {e.get("extensions", {}).get("code") for e in result["errors"]}
+        if "ACCESS_DENIED" in codes:
+            raise Problem("Shopify nega l’accesso ai dati: controlla i permessi dell’app e i dati protetti dei clienti.")
+        if "THROTTLED" in codes:
+            raise Problem("Limite Shopify raggiunto. Riprova tra un minuto.")
+        raise Problem("Shopify non ha completato la lettura dei dati. Nessun dato importato; verifica la configurazione dell’app.")
+    if not isinstance(result.get("data"), dict):
+        raise Problem("Dati Shopify incompleti. Nessun dato importato.")
+    return result["data"]
+
+
+SHOPIFY_CUSTOMER_FIELDS = """id firstName lastName defaultEmailAddress{emailAddress}
+    defaultPhoneNumber{phoneNumber} defaultAddress{address1 address2 city zip province country}"""
+SHOPIFY_LINE_FIELDS = """id title sku quantity currentQuantity
+    originalUnitPriceSet{shopMoney{amount currencyCode}} discountedTotalSet{shopMoney{amount currencyCode}}"""
+SHOPIFY_ORDER_FIELDS = """id name createdAt updatedAt test cancelledAt displayFinancialStatus displayFulfillmentStatus
+    email currencyCode customer{id}
+    currentTotalPriceSet{shopMoney{amount currencyCode}} currentSubtotalPriceSet{shopMoney{amount currencyCode}}
+    currentTotalTaxSet{shopMoney{amount currencyCode}} totalShippingPriceSet{shopMoney{amount currencyCode}}
+    totalReceivedSet{shopMoney{amount currencyCode}} totalRefundedSet{shopMoney{amount currencyCode}}
+    currentTotalDiscountsSet{shopMoney{amount currencyCode}}"""
+
+
+def fetch_shopify_snapshot():
+    deadline = time()+100
+    def pages(query, key, variables=None, maximum=10000):
+        records, after = [], None
+        while True:
+            if time() > deadline:
+                raise Problem("La lettura Shopify richiede troppo tempo. Nessun dato importato: riprova.")
+            data = shopify_graphql(query, {**(variables or {}), "after":after})
+            connection = data.get(key)
+            if not isinstance(connection, dict) or not isinstance(connection.get("nodes"), list):
+                raise Problem("Elenco Shopify incompleto. Nessun dato importato.")
+            records.extend(connection["nodes"])
+            if len(records)>maximum:
+                raise Problem("Elenco Shopify oltre il limite di importazione. Nessun dato importato.")
+            page = connection["pageInfo"]
+            if not page["hasNextPage"]:
+                return records
+            cursor = page.get("endCursor")
+            if not cursor or cursor == after:
+                raise Problem("Paginazione Shopify incompleta. Nessun dato importato.")
+            after = cursor
+    customers = pages("query($after:String){customers(first:100,after:$after){nodes{"+SHOPIFY_CUSTOMER_FIELDS+"}pageInfo{hasNextPage endCursor}}}", "customers")
+    orders = pages("query($after:String){orders(first:10,after:$after,sortKey:UPDATED_AT){nodes{"+SHOPIFY_ORDER_FIELDS+
+        " lineItems(first:25){nodes{"+SHOPIFY_LINE_FIELDS+"}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}", "orders")
+    result = {"shop":shopify_shop(), "customers":[], "orders":[]}
+    for customer in customers:
+        address = customer.get("defaultAddress") or {}
+        result["customers"].append({"id":customer["id"],
+            "name":" ".join(filter(None,[customer.get("firstName"),customer.get("lastName")])) or "Cliente Shopify",
+            "email":(customer.get("defaultEmailAddress") or {}).get("emailAddress") or "",
+            "phone":(customer.get("defaultPhoneNumber") or {}).get("phoneNumber") or "",
+            "address":" ".join(filter(None,[address.get("address1"),address.get("address2")])),
+            **{key:address.get(key) or "" for key in ("city","zip","province","country")}})
+    customer_ids = {c["id"] for c in result["customers"]}
+    for order in orders:
+        connection = order["lineItems"]
+        lines = list(connection["nodes"])
+        while connection["pageInfo"]["hasNextPage"]:
+            if time()>deadline or len(lines)>=1000:
+                raise Problem("Ordine Shopify troppo grande. Nessun dato importato.")
+            cursor = connection["pageInfo"]["endCursor"]
+            data = shopify_graphql("query($id:ID!,$after:String){order(id:$id){lineItems(first:100,after:$after){nodes{"+
+                SHOPIFY_LINE_FIELDS+"}pageInfo{hasNextPage endCursor}}}}", {"id":order["id"],"after":cursor})
+            connection = data["order"]["lineItems"]
+            lines.extend(connection["nodes"])
+            if connection["pageInfo"]["hasNextPage"] and connection["pageInfo"]["endCursor"] == cursor:
+                raise Problem("Righe ordine Shopify incomplete. Nessun dato importato.")
+        def money(field):
+            value = order[field]["shopMoney"]
+            if value["currencyCode"] != "EUR":
+                raise Problem("La sincronizzazione richiede importi in EUR.")
+            return value["amount"]
+        cid = (order.get("customer") or {}).get("id")
+        if cid and cid not in customer_ids:
+            raise Problem("Cliente ordine assente dall’elenco Shopify. Riprova la sincronizzazione.")
+        result["orders"].append({"id":order["id"],"number":order["name"],"created":order["createdAt"],
+            "updated":order["updatedAt"],"customer_id":cid,"currency":order["currencyCode"],
+            "payment_status":order["displayFinancialStatus"],"fulfillment_status":order["displayFulfillmentStatus"],
+            "cancelled_at":order.get("cancelledAt") or "","test":order["test"],
+            **{key:money(field) for key,field in {"total":"currentTotalPriceSet","subtotal":"currentSubtotalPriceSet",
+                "paid":"totalReceivedSet","refunded":"totalRefundedSet","taxes":"currentTotalTaxSet",
+                "shipping":"totalShippingPriceSet","discount":"currentTotalDiscountsSet"}.items()},
+            "lines":[{"id":line["id"],"name":line["title"],"sku":line.get("sku") or "",
+                "quantity":line["quantity"],"current_quantity":line["currentQuantity"],
+                "unit_price":line["originalUnitPriceSet"]["shopMoney"]["amount"],
+                "total":line["discountedTotalSet"]["shopMoney"]["amount"]} for line in lines]})
+    return result
+
+
+def sync_shopify(db):
+    if not SHOPIFY_LOCK.acquire(blocking=False):
+        raise Problem("Sincronizzazione già in corso. Attendi il completamento.")
+    try:
+        data = fetch_shopify_snapshot()
+        new_customers = sum(not db.execute("SELECT 1 FROM ecommerce_customers WHERE source_customer_id=?",(c["id"],)).fetchone() for c in data["customers"])
+        new_orders = sum(not db.execute("SELECT 1 FROM ecommerce_orders WHERE source_order_id=?",(o["id"],)).fetchone() for o in data["orders"])
+        result = import_shopify_records(db, data)
+        completed = datetime.now(ZoneInfo("Europe/Rome")).isoformat(timespec="seconds")
+        with db:
+            db.execute("INSERT INTO shopify_sync_state VALUES (?,?) ON CONFLICT(shop) DO UPDATE SET completed_at=excluded.completed_at", (data["shop"], completed))
+        return {**result,"new_customers":new_customers,"new_orders":new_orders,"last_sync":completed}
+    finally:
+        SHOPIFY_LOCK.release()
+
+
+def initial_shopify_sync(path):
+    if not shopify_configured():
+        return
+    try:
+        with closing(connect(path)) as db:
+            if shopify_last_sync(db):
+                return
+            result = sync_shopify(db)
+        print("Sincronizzazione Shopify: " + json.dumps(result), flush=True)
+    except Problem as error:
+        print("Sincronizzazione Shopify: " + str(error), flush=True)
+    except Exception:
+        print("Sincronizzazione Shopify non completata. Riprova dal pulsante nel gestionale.", flush=True)
+
+
 def import_shopify_environment(path):
     payload = os.getenv("SCENTORA_SHOPIFY_IMPORT")
     if not payload:
@@ -2021,7 +2231,9 @@ if not DEMO:
     apply_article_bulk_update(DB)
     reconcile_purchase_stock(DB)
     import_shopify_environment(DB)
+    initial_shopify_sync(DB)
 
 if __name__ == "__main__":
     with make_server("0.0.0.0", int(os.getenv("PORT", "8000")), application) as server:
         server.serve_forever()
+
