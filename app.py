@@ -25,7 +25,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -330,6 +330,8 @@ def migrate_schema(db):
         db.execute("ALTER TABLE ecommerce_order_lines ADD COLUMN current_quantity INTEGER NOT NULL DEFAULT 0")
         db.execute("UPDATE ecommerce_order_lines SET current_quantity=quantity")
         db.execute("CREATE TABLE shopify_import_batches (batch TEXT PRIMARY KEY,customers INTEGER NOT NULL,orders INTEGER NOT NULL,lines INTEGER NOT NULL)")
+    if version < 39:
+        db.execute("ALTER TABLE balance_movements ADD COLUMN shopify_order TEXT NOT NULL DEFAULT ''")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -1019,8 +1021,11 @@ def save_balance_movement(db, data):
     value = amount(data.get("amount"), positive=True)
     if value % CENT:
         raise Problem("Inserisci un importo con al massimo due decimali.")
+    shopify_order = data.get("shopify_order", "")
+    if not isinstance(shopify_order, str) or len(shopify_order.strip()) > 80:
+        raise Problem("Il campo N.ORD-SHOPI accetta al massimo 80 caratteri.")
     fields = {"direction": direction, "occurred_on": movement_date(data.get("data")),
-              "description": field(data, "description", 500), "amount": value}
+              "description": field(data, "description", 500), "amount": value, "shopify_order": shopify_order.strip()}
     if record_id is None:
         key = data.get("request_key")
         if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9-]{36}", key):
