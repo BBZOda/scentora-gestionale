@@ -850,7 +850,7 @@ function table(key, items, movementActions = key === "movements") {
     movements:["Profumo","Data","Movimento","Descrizione","Operatore","Quantità","Valore a Costo Profumo","Note",...(movementActions ? ["Azioni"] : [])],
     "private-sales":["Data","Cliente","Profumo","Quantità","Prezzo unitario","Importo totale","Note","Azioni"],
     cash:["Data","Movimento","Descrizione","Cliente","Entrata","Uscita","Saldo progressivo","Note","Azioni"],
-    balance:["Data","Movimento","N.ORD-SHOPI","Descrizione","Entrata","Uscita","Saldo progressivo","Azioni"],
+    balance:["Data","Movimento","N.ORD-SHOPI","Cliente/Descrizione","Entrata","Uscita","Saldo progressivo","Azioni"],
     market:["Data","Fornitore","Fragranza x ml","Fragranza x 100 ml","Scatola","Etichette","Bottiglia","Riempimento","Bollino","Note","Documenti PDF","Azioni"],
     "sponsored-notes":["Data","Argomento","Descrizione","Note","Azioni"],
     clients:["Nome","Indirizzo","Città","Telefono","Contabile","Azioni"],
@@ -925,7 +925,7 @@ function table(key, items, movementActions = key === "movements") {
       case "balance":
         return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.direction === "in" ? "ENTRATA" : "USCITA")
           + cell("N.ORD-SHOPI",escape(item.shopify_order))
-          + cell("Descrizione",escape(item.description),"notes-cell")
+          + cell("Cliente/Descrizione",escape(item.description),"notes-cell")
           + cell("Entrata",item.direction === "in" ? euro(item.amount) : "—","numeric")
           + cell("Uscita",item.direction === "out" ? euro(item.amount) : "—","numeric")
           + cell("Saldo progressivo",euro(item.balance),"numeric")
@@ -1278,7 +1278,7 @@ function modal(action,id,keepEquivalences = false) {
       fields = `<div class="form-grid">${select("Movimento","direction",`<option value="in" ${!item || item.direction === "in" ? "selected" : ""}>ENTRATA</option><option value="out" ${item?.direction === "out" ? "selected" : ""}>USCITA</option>`)}
         ${input("Data","data",item?.occurred_on || today.format(new Date()),'type="date" required')}
         ${input("N.ORD-SHOPI","shopify_order",item?.shopify_order,'maxlength="80"')}
-        ${input("Descrizione","description",item?.description,'required maxlength="500"')}
+        ${input("Cliente/Descrizione","description",item?.description,'required maxlength="500"')}
         ${input("Importo (€)","amount",item ? String(item.amount / scale).replace(".",",") : "",'inputmode="decimal" required maxlength="22"')}</div>`;
       break;
     case "market-record": {
