@@ -29,7 +29,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 42
+SCHEMA_VERSION = 43
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -344,6 +344,9 @@ def migrate_schema(db):
     if version < 42:
         db.execute("ALTER TABLE balance_movements ADD COLUMN private_sale_id INTEGER REFERENCES private_cash(id)")
         db.execute("CREATE UNIQUE INDEX balance_private_sale ON balance_movements(private_sale_id) WHERE private_sale_id IS NOT NULL")
+    if version < 43:
+        db.execute("ALTER TABLE balance_movements ADD COLUMN contribution_id INTEGER REFERENCES contact_movements(id)")
+        db.execute("CREATE UNIQUE INDEX balance_contribution ON balance_movements(contribution_id) WHERE contribution_id IS NOT NULL")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -1377,11 +1380,7 @@ def record_accounting(db, data, kind, old=None, reuse_document=False):
         get_row(db, "SELECT id FROM contacts WHERE id=? AND kind=? AND archived=0", (contact_id, kind))
     perfume_id = article_id = unit = unit_cost = quantity = document_id = None
     if kind == "customer":
-        description = "Apporto Soci"
-        if data.get("perfume") is not None:
-            perfume_id = integer(data["perfume"])
-            perfume = get_row(db, "SELECT name FROM perfumes WHERE id=?", (perfume_id,))
-            description = perfume["name"]
+        description = field(data, "description", 500)
         total = amount(data.get("amount"), positive=True)
         if total % CENT:
             raise Problem("Inserisci un importo con al massimo due decimali.")
@@ -1434,6 +1433,11 @@ def record_accounting(db, data, kind, old=None, reuse_document=False):
                   request_key,request_hash,stock_applied,document_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                (movement, perfume_id, article_id, unit, unit_cost, quantity, notes.strip(), key, fingerprint,
                 int(kind == "supplier"), document_id))
+    if kind == "customer":
+        contact = get_row(db, "SELECT name FROM contacts WHERE id=?", (contact_id,))
+        replace_record(db, "balance_movements", None, {
+            "direction":"out", "occurred_on":day, "description":(contact["name"] + " · " + description)[:500],
+            "amount":total, "contribution_id":movement, "shopify_order":""})
 
 
 def record_purchase_list(db, data):
@@ -2258,5 +2262,6 @@ if not DEMO:
 if __name__ == "__main__":
     with make_server("0.0.0.0", int(os.getenv("PORT", "8000")), application) as server:
         server.serve_forever()
+
 
 
