@@ -668,7 +668,7 @@ function ecommerceDialog(title,content,back = "") {
   if (!dialog.open) dialog.showModal();
 }
 
-function openEcommerceOrder(id) {
+function openEcommerceOrder(id, editing = false) {
   const order = state["ecommerce-sales"].find(item => item.id === id);
   if (!order) return;
   const lines = state["ecommerce-lines"].filter(item => item.order_id === id);
@@ -685,6 +685,31 @@ function openEcommerceOrder(id) {
       ["Sconti",order.discount],["Spedizione",order.shipping],["IVA",order.taxes]].map(([label,value]) =>
       `<div><dt>${label}</dt><dd>${money(value)}</dd></div>`).join("")}</dl>`,
     fromCustomer ? button("Torna al cliente",`ecommerce-customer:${fromCustomer.dataset.ecommerceCustomer}`) : "");
+  if (!order.cancelled_at && !order.test) {
+    const optionList = (value, choices, label) => (choices.some(([key]) => key === value) ? "" : `<option value="${escape(value)}" selected>${escape(label)}</option>`)
+      + choices.map(([key,text]) => `<option value="${key}" ${key === value ? "selected" : ""}>${text}</option>`).join("");
+    const controls = document.createElement("div");
+    controls.className = "ecommerce-order-status";
+    controls.innerHTML = `<label>Pagamento<select name="order_payment" ${editing ? "" : "disabled"}>${optionList(order.payment_status,[["PAID","Pagato"],["PENDING","In Attesa"]],ecommercePayment(order.payment_status))}</select></label>
+      <label>Evasione<select name="order_fulfillment" ${editing ? "" : "disabled"}>${optionList(order.fulfillment_status,[["UNFULFILLED","Da Evadere"],["FULFILLED","Evaso"]],ecommerceStatus(order))}</select></label>`;
+    dialog.querySelector(".dialog-heading").insertBefore(controls,dialog.querySelector(".dialog-heading .icon-button"));
+    const actions = dialog.querySelector(".dialog-actions");
+    actions.insertAdjacentHTML("afterbegin",`${button("MODIFICA",`edit-ecommerce-order:${id}`,"recipe-button")}<button class="button primary" type="button" data-action="save-ecommerce-order:${id}" data-revision="${order.local_revision}" ${editing ? "" : "disabled"}>SALVA</button>`);
+    if (editing) controls.querySelector("select").focus();
+    dialog.querySelector(".dialog-content").insertAdjacentHTML("beforeend",'<p class="ecommerce-local-note">Gli stati sono gestiti nel gestionale; Shopify conserva i propri stati. Gli importi incassati restano quelli ricevuti da Shopify.</p>');
+  }
+}
+
+function ecommerceSummary(orders) {
+  const active = orders.filter(order => !order.cancelled_at && !order.test);
+  const paid = active.filter(order => order.payment_status === "PAID").length;
+  const pending = active.filter(order => ["PENDING","AUTHORIZED","PARTIALLY_PAID"].includes(order.payment_status)).length;
+  const fulfilled = active.filter(order => order.fulfillment_status === "FULFILLED").length;
+  const awaiting = active.filter(order => !["FULFILLED","FULFILLMENT_NOT_REQUIRED"].includes(order.fulfillment_status)).length;
+  const total = orders.filter(order => !order.test && order.currency === "EUR").reduce((sum,order) => sum + BigInt(order.total),0n);
+  return `<div class="ecommerce-summary-group"><span>N.Pagati <strong>${number.format(paid)}</strong></span><span>N. In attesa Pag. <strong>${number.format(pending)}</strong></span></div>
+    <div class="ecommerce-summary-group"><span>N. Da Evadere <strong>${number.format(awaiting)}</strong></span><span>N. Evasi <strong>${number.format(fulfilled)}</strong></span></div>
+    <div class="ecommerce-summary-group"><span>Totale Ordini € <strong>${stockMoney(total * BigInt(scale))}</strong></span></div>`;
 }
 
 function openEcommerceCustomer(id) {
@@ -815,7 +840,7 @@ function listing(key) {
       <a href="#equipment" ${key === "equipment" ? 'aria-current="page"' : ""}>Attrezzi per Produzione</a>
     </nav>` : ""}
     <section class="panel"><div class="panel-heading">${key === "users" ? '<div class="users-toolbar">' : ""}<label class="search">${icon("search")}<input type="search" id="search" aria-label="${placeholder}" placeholder="${placeholder}" value="${escape(query)}"></label>${key === "users" ? button(label,action,"primary","plus") + "</div>" : ""}${["purchases","documents"].includes(key) ? `<div class="actions"><label>Data acquisto<input id="purchase-date" type="date" value="${escape(purchaseDate)}"></label>
-      <button type="button" class="button recipe-button" data-action="clear-purchase-date">Azzera data</button></div>` : ""}<span class="count" id="count" aria-live="polite"></span></div>
+      <button type="button" class="button recipe-button" data-action="clear-purchase-date">Azzera data</button></div>` : ""}${key === "ecommerce-sales" ? `<div class="ecommerce-summary" id="ecommerce-summary" aria-live="polite">${ecommerceSummary(filtered(key))}</div>` : ""}<span class="count" id="count" aria-live="polite"></span></div>
     <div id="results">${table(key,filtered(key))}</div></section>
     ${key === "purchases" ? '<div class="purchase-search-total" id="purchase-search-total" role="status" hidden></div>' : ""}
     ${key === "private-sales" ? '<div class="equipment-total" id="private-sales-total" aria-live="polite"><span>Totale vendite visualizzate</span><strong></strong></div>' : ""}
@@ -2010,6 +2035,20 @@ document.addEventListener("click", async event => {
   else if (action === "production-capacity") openProductionCapacity(Number(id));
   else if (action === "article-history") await openArticleHistory(Number(id));
   else if (action === "ecommerce-order") openEcommerceOrder(Number(id));
+  else if (action === "edit-ecommerce-order") openEcommerceOrder(Number(id),true);
+  else if (action === "save-ecommerce-order") {
+    const controls = dialog.querySelector(".ecommerce-order-status");
+    if (!controls || control.disabled) return;
+    control.disabled = true;
+    try {
+      await request("ecommerce-order-status",{id:Number(id), revision:Number(control.dataset.revision),
+        payment_status:controls.querySelector('[name="order_payment"]').value,
+        fulfillment_status:controls.querySelector('[name="order_fulfillment"]').value});
+      await refresh();
+      if (dialog.open && controls.isConnected) openEcommerceOrder(Number(id));
+      notify("Stati dell’ordine salvati nel gestionale.");
+    } catch (error) { notify(error.message); if (control.isConnected) control.disabled = false; }
+  }
   else if (action === "ecommerce-customer") openEcommerceCustomer(Number(id));
   else if (action === "purchase-document") openPurchaseDocument(Number(id));
   else if (action === "sort-article-perfume") {
@@ -2209,6 +2248,8 @@ function updateCount() {
   if (count) {
     const matches = filtered(section());
     const total = matches.length;
+    const orderSummary = document.querySelector("#ecommerce-summary");
+    if (orderSummary) orderSummary.innerHTML = ecommerceSummary(matches);
     count.textContent = total === 1 ? "1 voce" : number.format(total) + " voci";
     const saleSummary = document.querySelector("#private-sales-total strong");
     if (saleSummary) saleSummary.textContent = stockMoney(matches.reduce((sum,item) => sum + BigInt(item.amount),0n) * BigInt(scale));
@@ -2327,6 +2368,7 @@ document.addEventListener("change",event=>{
   modal("client");
 });
 dialog.addEventListener("cancel",event=>{if(privateSaleDraft){event.preventDefault();restorePrivateSale(false);}});
+
 
 
 
