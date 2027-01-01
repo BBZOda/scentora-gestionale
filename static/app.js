@@ -165,6 +165,13 @@ function render() {
       </header>
       <div class="work" id="work">${current === "dashboard" ? dashboard() : current === "archives" ? archives() : current === "analysis" ? analysisPage() : listing(current)}</div>
     </main></div>`;
+  if (current === "balance") {
+    const heading = root.querySelector(".page-heading");
+    const balance = root.querySelector(".equipment-total");
+    heading.querySelector("h1").parentElement.remove();
+    heading.prepend(balance);
+    heading.classList.add("balance-toolbar");
+  }
   updateCount();
   if (current === "archives" && !dialog.open) openArchives();
 }
