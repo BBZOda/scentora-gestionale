@@ -717,5 +717,8 @@ dialog:has(.ecommerce-order-status) .dialog-heading { flex-wrap: wrap; }
 }
 
 @media screen {
-  .balance-page > .work { grid-template-rows: auto auto minmax(0, 1fr); }
+  .balance-page > .work { grid-template-rows: auto minmax(0, 1fr); }
 }
+
+.balance-toolbar { align-items: center; padding-top: 0; }
+.balance-toolbar .equipment-total { margin: 0; }
