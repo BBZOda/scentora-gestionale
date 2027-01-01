@@ -843,6 +843,7 @@ function listing(key) {
     <section class="panel"><div class="panel-heading">${key === "users" ? '<div class="users-toolbar">' : ""}<label class="search">${icon("search")}<input type="search" id="search" aria-label="${placeholder}" placeholder="${placeholder}" value="${escape(query)}"></label>${key === "users" ? button(label,action,"primary","plus") + "</div>" : ""}${["purchases","documents"].includes(key) ? `<div class="actions"><label>Data acquisto<input id="purchase-date" type="date" value="${escape(purchaseDate)}"></label>
       <button type="button" class="button recipe-button" data-action="clear-purchase-date">Azzera data</button></div>` : ""}${key === "ecommerce-sales" ? `<div class="ecommerce-summary" id="ecommerce-summary" aria-live="polite">${ecommerceSummary(filtered(key))}</div>` : ""}<span class="count" id="count" aria-live="polite"></span></div>
     <div id="results">${table(key,filtered(key))}</div></section>
+    ${key === "private-sales" ? '<div class="equipment-total" id="private-sales-total-bottom" aria-live="polite" style="margin-block:16px"><span>Totale vendite visualizzate</span><strong></strong></div>' : ""}
     ${key === "purchases" ? '<div class="purchase-search-total" id="purchase-search-total" role="status" hidden></div>' : ""}
     
     ${key === "perfumes" ? '<div class="perfume-stock-totals" id="perfume-stock-totals" aria-live="polite"><div><span>Totale valore a costo imponibile</span><strong data-total-cost></strong></div><div><span>Totale valore a vendita IVA inclusa</span><strong data-total-sale></strong></div><small>Valore delle giacenze dei profumi visualizzati</small></div>' : ""}
@@ -2252,8 +2253,11 @@ function updateCount() {
     const orderSummary = document.querySelector("#ecommerce-summary");
     if (orderSummary) orderSummary.innerHTML = ecommerceSummary(matches);
     count.textContent = total === 1 ? "1 voce" : number.format(total) + " voci";
-    const saleSummary = document.querySelector("#private-sales-total strong");
-    if (saleSummary) saleSummary.textContent = stockMoney(matches.reduce((sum,item) => sum + BigInt(item.amount),0n) * BigInt(scale));
+    const saleSummaries = document.querySelectorAll("#private-sales-total strong, #private-sales-total-bottom strong");
+    if (saleSummaries.length) {
+      const totalSales = stockMoney(matches.reduce((sum,item) => sum + BigInt(item.amount),0n) * BigInt(scale));
+      saleSummaries.forEach(summary => summary.textContent = totalSales);
+    }
     const perfumeTotals = document.querySelector("#perfume-stock-totals");
     if (perfumeTotals) {
       perfumeTotals.querySelector("[data-total-cost]").textContent = stockMoney(matches.reduce((sum,item) => sum + perfumeStockCost(item),0n),purchaseDivisor * BigInt(scale));
