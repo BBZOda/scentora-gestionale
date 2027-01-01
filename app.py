@@ -29,7 +29,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 43
+SCHEMA_VERSION = 44
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -347,6 +347,10 @@ def migrate_schema(db):
     if version < 43:
         db.execute("ALTER TABLE balance_movements ADD COLUMN contribution_id INTEGER REFERENCES contact_movements(id)")
         db.execute("CREATE UNIQUE INDEX balance_contribution ON balance_movements(contribution_id) WHERE contribution_id IS NOT NULL")
+    if version < 44:
+        db.execute("ALTER TABLE ecommerce_orders ADD COLUMN local_payment_status TEXT CHECK(local_payment_status IN ('PAID','PENDING'))")
+        db.execute("ALTER TABLE ecommerce_orders ADD COLUMN local_fulfillment_status TEXT CHECK(local_fulfillment_status IN ('FULFILLED','UNFULFILLED'))")
+        db.execute("ALTER TABLE ecommerce_orders ADD COLUMN local_revision INTEGER NOT NULL DEFAULT 0")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -495,6 +499,36 @@ def production_movements(db):
     return movements
 
 
+def ecommerce_order_state(db):
+    orders = rows(db, """SELECT o.*,c.name AS customer_name,c.email AS customer_email,
+                        (SELECT b.id FROM balance_movements b WHERE b.ecommerce_order_id=o.id AND b.archived=0) AS balance_movement_id
+                        FROM ecommerce_orders o LEFT JOIN ecommerce_customers c ON c.id=o.customer_id
+                        ORDER BY o.occurred_on DESC,o.id DESC""")
+    for order in orders:
+        order["payment_status"] = order["local_payment_status"] or order["payment_status"]
+        order["fulfillment_status"] = order["local_fulfillment_status"] or order["fulfillment_status"]
+    return orders
+
+
+def save_ecommerce_status(db, data):
+    order_id = integer(data.get("id"))
+    order = get_row(db, "SELECT * FROM ecommerce_orders WHERE id=?", (order_id,))
+    if order["cancelled_at"] or order["test"]:
+        raise Problem("Non è possibile modificare gli stati di un ordine annullato o di prova.")
+    revision = data.get("revision")
+    if type(revision) is not int or revision != order["local_revision"]:
+        raise Problem("L’ordine è stato modificato. Riapri la scheda prima di salvare.", "409 Conflict")
+    payment, fulfillment = data.get("payment_status"), data.get("fulfillment_status")
+    current_payment = order["local_payment_status"] or order["payment_status"]
+    current_fulfillment = order["local_fulfillment_status"] or order["fulfillment_status"]
+    if payment not in ("PAID", "PENDING", current_payment) or fulfillment not in ("FULFILLED", "UNFULFILLED", current_fulfillment):
+        raise Problem("Seleziona stati di pagamento ed evasione validi.")
+    # Keep untouched Shopify states untouched; explicit local changes survive synchronization.
+    db.execute("""UPDATE ecommerce_orders SET local_payment_status=?,local_fulfillment_status=?,local_revision=local_revision+1
+                  WHERE id=?""", (payment if payment != current_payment else order["local_payment_status"],
+                                   fulfillment if fulfillment != current_fulfillment else order["local_fulfillment_status"], order_id))
+
+
 def state(db, user):
     return {
         "user": dict(user),
@@ -532,10 +566,7 @@ def state(db, user):
                                   WHERE d.cancelled=0 ORDER BY m.occurred_on DESC,m.id DESC"""),
         "scenarios": rows(db, "SELECT id,perfume_id,name,price,extras FROM cost_scenarios ORDER BY name_key"),
         "ecommerce-customers": rows(db, "SELECT * FROM ecommerce_customers ORDER BY name COLLATE NOCASE,id"),
-        "ecommerce-sales": rows(db, """SELECT o.*,c.name AS customer_name,c.email AS customer_email,
-                                      (SELECT b.id FROM balance_movements b WHERE b.ecommerce_order_id=o.id AND b.archived=0) AS balance_movement_id
-                                      FROM ecommerce_orders o LEFT JOIN ecommerce_customers c ON c.id=o.customer_id
-                                      ORDER BY o.occurred_on DESC,o.id DESC"""),
+        "ecommerce-sales": ecommerce_order_state(db),
         "ecommerce-lines": rows(db, "SELECT * FROM ecommerce_order_lines ORDER BY order_id,id"),
         "equipment": rows(db, """SELECT e.*,c.name AS contact FROM equipment e
                                  JOIN contacts c ON c.id=e.supplier_id
@@ -1707,6 +1738,9 @@ def api(env, path, method):
         if method != "POST":
             raise Problem("Pagina non trovata.", "404 Not Found")
         action = path.removeprefix("/api/")
+        if action == "ecommerce-order-status":
+            save_ecommerce_status(db, data)
+            return {"saved": True}, "200 OK", headers
         if action == "shopify-sync":
             if DEMO or user["role"] != "admin":
                 raise Problem("Sincronizzazione riservata agli amministratori del gestionale.", "403 Forbidden")
@@ -2262,6 +2296,7 @@ if not DEMO:
 if __name__ == "__main__":
     with make_server("0.0.0.0", int(os.getenv("PORT", "8000")), application) as server:
         server.serve_forever()
+
 
 
 
