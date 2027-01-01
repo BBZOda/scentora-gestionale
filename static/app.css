@@ -715,3 +715,7 @@ dialog:has(.ecommerce-order-status) .dialog-heading { flex-wrap: wrap; }
   .private-sales-heading { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 24px; }
   .private-sales-heading #private-sales-total { justify-self: center; }
 }
+
+@media screen {
+  .balance-page > .work { grid-template-rows: auto auto minmax(0, 1fr); }
+}
