@@ -157,7 +157,7 @@ function render() {
       </div>
       </div>
     </aside>
-    <main id="main" tabindex="-1"${current === "purchases" ? ' class="fixed-list-page purchases-page"' : ["perfumes","articles"].includes(current) ? ' class="fixed-list-page"' : ""}>
+    <main id="main" tabindex="-1"${current === "balance" ? ' class="fixed-list-page balance-page"' : current === "purchases" ? ' class="fixed-list-page purchases-page"' : ["perfumes","articles"].includes(current) ? ' class="fixed-list-page"' : ""}>
       <header class="topbar">
         <button class="icon-button menu-button" data-action="menu" aria-label="Menu principale" aria-expanded="${navOpen}" aria-controls="sidebar">${icon(navOpen ? "close" : "menu")}</button>
         <span class="breadcrumb">Nosed <span aria-hidden="true">/</span> ${sections[current][0]}</span>
