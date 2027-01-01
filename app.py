@@ -29,7 +29,7 @@ DEMO = os.getenv("SCENTORA_DEMO") == "1"
 DB = os.getenv("SCENTORA_DB", str(ROOT / "scentora.sqlite"))
 SESSION_SECONDS = 12 * 3600
 PASSWORD_MIN = 5
-SCHEMA_VERSION = 41
+SCHEMA_VERSION = 42
 SCALE = 1_000_000
 CENT = SCALE // 100
 MAX_VALUE = 1_000_000_000 * SCALE
@@ -341,6 +341,9 @@ def migrate_schema(db):
         db.execute("CREATE UNIQUE INDEX balance_ecommerce_order ON balance_movements(ecommerce_order_id) WHERE archived=0 AND ecommerce_order_id IS NOT NULL")
     if version < 41:
         db.execute("CREATE TABLE shopify_sync_state (shop TEXT PRIMARY KEY, completed_at TEXT NOT NULL)")
+    if version < 42:
+        db.execute("ALTER TABLE balance_movements ADD COLUMN private_sale_id INTEGER REFERENCES private_cash(id)")
+        db.execute("CREATE UNIQUE INDEX balance_private_sale ON balance_movements(private_sale_id) WHERE private_sale_id IS NOT NULL")
     db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -968,7 +971,19 @@ def save_private_cash(db, data, kind):
                 raise Problem("Il movimento è già stato registrato.", "409 Conflict")
             return
         fields["request_key"] = key
-    replace_record(db, "private_cash", record_id, fields)
+    saved_id = replace_record(db, "private_cash", record_id, fields)
+    if kind == "sale":
+        sync_private_sale_balance(db, saved_id)
+
+
+def sync_private_sale_balance(db, sale_id):
+    sale = get_row(db, """SELECT s.*,c.name AS client_name FROM private_cash s
+                          JOIN contacts c ON c.id=s.client_id WHERE s.id=? AND s.kind='sale'""", (sale_id,))
+    previous = db.execute("SELECT id FROM balance_movements WHERE private_sale_id=?", (sale_id,)).fetchone()
+    fields = {"direction":"in", "occurred_on":sale["occurred_on"],
+              "description":sale["client_name"], "amount":sale["amount"],
+              "private_sale_id":sale_id, "archived":sale["cancelled"], "shopify_order":""}
+    replace_record(db, "balance_movements", previous["id"] if previous else None, fields)
 
 
 def save_private_sale_list(db, data):
@@ -1020,6 +1035,7 @@ def delete_private_cash(db, data):
     record_id = integer(data.get("id"))
     get_row(db, "SELECT id FROM private_cash WHERE id=?", (record_id,))
     db.execute("UPDATE private_cash SET cancelled=1 WHERE id=?", (record_id,))
+    db.execute("UPDATE balance_movements SET archived=1 WHERE private_sale_id=?", (record_id,))
 
 
 def pass_ecommerce_to_balance(db, data):
@@ -1049,6 +1065,9 @@ def save_balance_movement(db, data):
     record_id = data.get("id")
     if record_id is not None:
         get_row(db, "SELECT id FROM balance_movements WHERE id=? AND archived=0", (integer(record_id),))
+        linked = db.execute("SELECT private_sale_id FROM balance_movements WHERE id=?", (integer(record_id),)).fetchone()
+        if linked["private_sale_id"] is not None:
+            raise Problem("Modifica questo movimento dalla vendita privata collegata.")
     direction = data.get("direction")
     if direction not in ("in", "out"):
         raise Problem("Seleziona Entrata o Uscita.")
@@ -1076,6 +1095,9 @@ def save_balance_movement(db, data):
 def delete_balance_movement(db, data):
     record_id = integer(data.get("id"))
     get_row(db, "SELECT id FROM balance_movements WHERE id=?", (record_id,))
+    linked = db.execute("SELECT private_sale_id FROM balance_movements WHERE id=?", (record_id,)).fetchone()
+    if linked["private_sale_id"] is not None:
+        raise Problem("Elimina questo movimento dalla vendita privata collegata.")
     db.execute("UPDATE balance_movements SET archived=1 WHERE id=?", (record_id,))
 
 
@@ -2236,4 +2258,5 @@ if not DEMO:
 if __name__ == "__main__":
     with make_server("0.0.0.0", int(os.getenv("PORT", "8000")), application) as server:
         server.serve_forever()
+
 
