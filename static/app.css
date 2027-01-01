@@ -693,3 +693,19 @@ table[aria-label="Gestione Mercato"] .numeric { white-space: nowrap; }
 }
 .balance-direction-out { background: #f3d4dc; border-color: #dfb0bd; color: #713e4b; }
 .balance-direction-in { background: #d3e4d7; border-color: #abc7b3; color: #345441; }
+
+
+/* Riepilogo ordini e modifica degli stati locali. */
+.ecommerce-summary { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; margin-left: auto; }
+.ecommerce-summary-group { display: grid; gap: 4px; padding: 8px 12px; border: 1px solid #d6c7b5; border-radius: 9px; background: #eee5d8; font-size: .79rem; }
+.ecommerce-summary-group span { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; white-space: nowrap; }
+.ecommerce-summary-group strong { color: #462720; font-size: .95rem; }
+.ecommerce-summary-group:last-child { background: #dce8dd; border-color: #b6ccb9; align-content: center; }
+.ecommerce-order-status { display: flex; flex-wrap: wrap; gap: 10px; margin-left: auto; }
+.ecommerce-order-status label { font-size: .74rem; min-width: 130px; }
+.ecommerce-order-status select { min-height: 38px; padding: 7px 10px; font-size: .85rem; }
+dialog:has(.ecommerce-order-status) { width: min(840px,calc(100% - 24px)); }
+dialog:has(.ecommerce-order-status) .dialog-heading { flex-wrap: wrap; }
+.ecommerce-local-note { font-size: .8rem; color: var(--muted); margin-top: 20px; }
+@media (max-width: 700px) { .ecommerce-summary { margin-left: 0; width: 100%; } .ecommerce-order-status { margin-left: 0; } }
+.panel:has(.ecommerce-summary) > .panel-heading { flex-wrap: wrap; gap: 12px; }
