@@ -1380,7 +1380,7 @@ function modal(action,id,keepEquivalences = false) {
       title = receipt ? "Apporto Soci" : original ? "Modifica acquisto" : "Nuovo acquisto articolo";
       label = receipt ? "Registra" : original ? "Salva" : "Registra acquisto";
       fields = `<div class="form-grid">${input("Data","data",original?.occurred_on ?? today.format(new Date()),'type="date" required')}
-        ${select(receipt ? "Cliente" : "Fornitore","contact",options(contacts,original?.contact_id) + (receipt ? "" : '<option value="__create_supplier__">+ CREA FORNITORE</option>'))}
+        ${select(receipt ? "SOCIO" : "Fornitore","contact",options(contacts,original?.contact_id) + (receipt ? "" : '<option value="__create_supplier__">+ CREA FORNITORE</option>'))}
         ${receipt ? "" : input("NUM. DOC","document_number",original?.document_number,'maxlength="80"')}
         ${receipt ? input("Descrizione","description","",'required maxlength="500"') + numericInput("Importo (€)","amount")
           : select("Articolo di base","article",options(products,original?.article_id,articleLabel))
