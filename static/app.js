@@ -944,7 +944,7 @@ function table(key, items, movementActions = key === "movements") {
         return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.kind === "sale" ? "Vendita privata" : item.direction === "in" ? "Entrata" : "Uscita") + cell("Descrizione",escape(item.description || (item.kind === "sale" ? "Vendita privata" : ""))) + cell("Cliente",item.kind === "sale" ? escape(item.name) : "—") + cell("Entrata",item.direction === "in" ? euro(item.amount) : "—","numeric") + cell("Uscita",item.direction === "out" ? euro(item.amount) : "—","numeric") + cell("Saldo progressivo",euro(item.balance),"numeric") + cell("Note",escape(item.notes),"notes-cell") + cell("Azioni",actions,"row-actions");
       }
       case "balance":
-        return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",item.direction === "in" ? "ENTRATA" : "USCITA")
+        return cell("Data",shortDate(item.occurred_on)) + cell("Movimento",`<span class="balance-direction balance-direction-${item.direction === "in" ? "in" : "out"}">${item.direction === "in" ? "ENTRATA" : "USCITA"}</span>`)
           + cell("N.ORD-SHOPI",escape(item.shopify_order))
           + cell("Cliente/Descrizione",escape(item.description),"notes-cell")
           + cell("Entrata",item.direction === "in" ? euro(item.amount) : "—","numeric")
