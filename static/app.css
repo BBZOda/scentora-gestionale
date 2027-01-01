@@ -674,3 +674,22 @@ table[aria-label="Gestione Mercato"] .numeric { white-space: nowrap; }
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
+
+/* Etichette dei movimenti di Bilancio. */
+.balance-direction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88px;
+  padding: 7px 12px;
+  border: 1px solid;
+  border-radius: 9px;
+  font-weight: 700;
+  font-size: .82rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.balance-direction-out { background: #f3d4dc; border-color: #dfb0bd; color: #713e4b; }
+.balance-direction-in { background: #d3e4d7; border-color: #abc7b3; color: #345441; }
