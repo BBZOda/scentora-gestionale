@@ -648,14 +648,14 @@ table[aria-label="Gestione Mercato"] .numeric { white-space: nowrap; }
 .sidebar nav a.nav-economic {
   background: #d7b58b22;
   border-color: #d7b58b2e;
-  color: #f3e3d1;
+  color: #f1d778;
 }
-.sidebar nav a.nav-economic:hover { background: #d7b58b36; }
+.sidebar nav a.nav-economic:hover { background: #d7b58b36; color: #ffe8a0; }
 .sidebar nav a.nav-economic[aria-current="page"] {
   background: #d7b58b4a;
   border-color: #d7b58b70;
   box-shadow: inset 3px 0 #d7b58b;
-  color: #fff6eb;
+  color: #ffe8a0;
 }
 .sidebar nav a.nav-ecommerce {
   background: #a4c4ae24;
