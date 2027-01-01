@@ -142,7 +142,8 @@ function render() {
     .map(([key,[label,symbol]]) => {
       const accounting = key === "receipts";
       const active = current === key || (accounting && accountingSection(current)) || (key === "units" && ["vat_codes","equivalents","documents","equipment"].includes(current)) || (key === "users" && current === "archives");
-      const link = `<a href="#${accounting ? "accounting" : key}" ${active ? 'aria-current="page"' : ""}>${icon(symbol)}${accounting ? "Acquisti-Apporto Soci" : key === "users" ? "Utenti e Archivi" : label}</a>`;
+      const group = ["private-sales","cash","balance","receipts","customers"].includes(key) ? "nav-economic" : ["ecommerce-sales","ecommerce-customers"].includes(key) ? "nav-ecommerce" : "";
+      const link = `<a class="${group}" href="#${accounting ? "accounting" : key}" ${active ? 'aria-current="page"' : ""}>${icon(symbol)}${accounting ? "Acquisti-Apporto Soci" : key === "users" ? "Utenti e Archivi" : label}</a>`;
       return link;
     }).join("");
   root.innerHTML = `<div class="shell">
