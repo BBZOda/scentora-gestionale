@@ -949,7 +949,7 @@ function table(key, items, movementActions = key === "movements") {
           + cell("Entrata",item.direction === "in" ? euro(item.amount) : "—","numeric")
           + cell("Uscita",item.direction === "out" ? euro(item.amount) : "—","numeric")
           + cell("Saldo progressivo",euro(item.balance),"numeric")
-          + cell("Azioni",button("Modifica",`balance-movement:${item.id}`,"inline recipe-button") + button("Elimina",`confirm-balance:${item.id}`,"inline article-delete"),"row-actions");
+          + cell("Azioni",button("Modifica",item.private_sale_id ? `private-sale:${item.private_sale_id}` : `balance-movement:${item.id}`,"inline recipe-button") + button("Elimina",item.private_sale_id ? `confirm-private-cash:${item.private_sale_id}` : `confirm-balance:${item.id}`,"inline article-delete"),"row-actions");
       case "market":
         return cell("Data",shortDate(item.occurred_on)) + cell("Fornitore",`<strong>${name}</strong>`)
           + marketCostFields.map(([key,label]) => cell(label,unitEuro(item[key]),"numeric")).join("")
@@ -1269,7 +1269,7 @@ function modal(action,id,keepEquivalences = false) {
       break;
     case "private-sale-list":
       title = "Nuova vendita privata a lista";
-      label = "Salva vendite";
+      label = "SALVA E PASSA IN BILANCIO";
       fields = `<div class="form-grid">${input("Data","data",today.format(new Date()),'type="date" required')}
         ${select("Cliente","client_id",options(state.clients)+'<option value="__create_client__">+ CREA CLIENTE</option>')}</div>
         <div class="table-wrap"><table class="private-sale-lines"><thead><tr><th>Profumo</th><th>Quantità</th><th>Prezzo unitario (€)</th><th>Totale (€)</th><th>Azioni</th></tr></thead>
@@ -1281,6 +1281,7 @@ function modal(action,id,keepEquivalences = false) {
     case "private-sale":
     case "cash-withdrawal": {
       const sale = action === "private-sale";
+      if (sale) label = "SALVA E PASSA IN BILANCIO";
       title = sale ? (item ? "Modifica vendita privata" : "Nuova vendita privata") : (item ? "Modifica movimento Cassa Cash" : "Nuovo movimento Cassa Cash");
       const clients = [...state.clients];
       if (item?.client_id && !clients.some(c=>c.id===item.client_id)) clients.push({id:item.client_id,name:item.name});
@@ -1953,7 +1954,8 @@ document.addEventListener("submit", async event => {
       "edit-purchase": "Acquisto modificato.",
       "delete-purchase": "Acquisto eliminato.",
       "purchase-list": "Acquisti registrati e giacenze aggiornate.",
-      "private-sale-list": "Vendite registrate e Cassa Cash aggiornata.",
+      "private-sale": "Vendita salvata: Cassa Cash e Gestione Bilancio aggiornate.",
+      "private-sale-list": "Vendite salvate: Cassa Cash e Gestione Bilancio aggiornate.",
       "pass-ecommerce-balance": "Entrata registrata in Gestione Bilancio.",
       "balance-movement": "Movimento salvato e saldo aggiornato.",
       "delete-balance-movement": "Movimento eliminato e saldo aggiornato.",
@@ -2146,7 +2148,7 @@ document.addEventListener("click", async event => {
   else if (action === "confirm-private-cash") {
     const item = state.cash.find(row=>row.id===Number(id));
     if (!item) return;
-    dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare il movimento?</h2></div><form data-form="delete-private-cash" data-id="${item.id}"><div class="dialog-content"><p>${item.kind === "sale" ? "Vendita privata · "+escape(item.name) : (item.direction === "in" ? "Entrata" : "Uscita")} · ${euro(item.amount)}</p><p>Il saldo della Cassa Cash sarà ricalcolato automaticamente.</p><p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}<button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">Eliminare il movimento?</h2></div><form data-form="delete-private-cash" data-id="${item.id}"><div class="dialog-content"><p>${item.kind === "sale" ? "Vendita privata · "+escape(item.name) : (item.direction === "in" ? "Entrata" : "Uscita")} · ${euro(item.amount)}</p><p>${item.kind === "sale" ? "La vendita e l’eventuale entrata collegata in Bilancio saranno eliminate. I saldi di Cassa Cash e Bilancio saranno ricalcolati." : "Il saldo della Cassa Cash sarà ricalcolato automaticamente."}</p><p class="form-error" role="alert" hidden></p></div><div class="dialog-actions">${button("Annulla","close")}<button class="button article-delete" type="submit">Conferma eliminazione</button></div></form>`;
     if (!dialog.open) dialog.showModal();
   }
   else if (action === "pass-ecommerce") {
@@ -2325,4 +2327,5 @@ document.addEventListener("change",event=>{
   modal("client");
 });
 dialog.addEventListener("cancel",event=>{if(privateSaleDraft){event.preventDefault();restorePrivateSale(false);}});
+
 
