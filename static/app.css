@@ -643,3 +643,34 @@ dialog:has(form[data-form="market-record"]) { width: min(840px,calc(100% - 24px)
 .market-remove-document input { width: 18px; min-height: 18px; }
 table[aria-label="Gestione Mercato"] { min-width: 1330px; }
 table[aria-label="Gestione Mercato"] .numeric { white-space: nowrap; }
+
+/* Subtle sidebar groups: economic management and e-commerce. */
+.sidebar nav a.nav-economic {
+  background: #d7b58b22;
+  border-color: #d7b58b2e;
+  color: #f3e3d1;
+}
+.sidebar nav a.nav-economic:hover { background: #d7b58b36; }
+.sidebar nav a.nav-economic[aria-current="page"] {
+  background: #d7b58b4a;
+  border-color: #d7b58b70;
+  box-shadow: inset 3px 0 #d7b58b;
+  color: #fff6eb;
+}
+.sidebar nav a.nav-ecommerce {
+  background: #a4c4ae24;
+  border-color: #a4c4ae38;
+  color: #e4f0e7;
+}
+.sidebar nav a.nav-ecommerce:hover { background: #a4c4ae38; }
+.sidebar nav a.nav-ecommerce[aria-current="page"] {
+  background: #a4c4ae4d;
+  border-color: #a4c4ae78;
+  box-shadow: inset 3px 0 #a4c4ae;
+  color: #f1fff5;
+}
+.sidebar nav a.nav-economic:focus-visible,
+.sidebar nav a.nav-ecommerce:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
