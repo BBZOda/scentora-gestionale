@@ -811,7 +811,8 @@ async function syncShopify() {
 function listing(key) {
   const [description,label,action,placeholder] = settings[key];
   const canCreate = !["equivalents","documents","ecommerce-sales","ecommerce-customers"].includes(key) && (!["units","vat_codes"].includes(key) || state.user.role === "admin");
-  return `<div class="page-heading${key === "movements" ? " production-heading" : ""}"><div><h1>${sections[key][0]}</h1><p>${description}</p></div>
+  return `<div class="page-heading${key === "movements" ? " production-heading" : key === "private-sales" ? " private-sales-heading" : ""}"><div><h1>${sections[key][0]}</h1><p>${description}</p></div>
+    ${key === "private-sales" ? '<div class="equipment-total" id="private-sales-total" aria-live="polite"><span>Totale vendite visualizzate</span><strong></strong></div>' : ""}
     ${key === "movements" ? `<div class="actions production-actions">
       ${button("Carica Profumo","produce","perfume-load","plus")}
       ${button("Carico a lista","produce-list","recipe-button","plus")}
@@ -843,7 +844,7 @@ function listing(key) {
       <button type="button" class="button recipe-button" data-action="clear-purchase-date">Azzera data</button></div>` : ""}${key === "ecommerce-sales" ? `<div class="ecommerce-summary" id="ecommerce-summary" aria-live="polite">${ecommerceSummary(filtered(key))}</div>` : ""}<span class="count" id="count" aria-live="polite"></span></div>
     <div id="results">${table(key,filtered(key))}</div></section>
     ${key === "purchases" ? '<div class="purchase-search-total" id="purchase-search-total" role="status" hidden></div>' : ""}
-    ${key === "private-sales" ? '<div class="equipment-total" id="private-sales-total" aria-live="polite"><span>Totale vendite visualizzate</span><strong></strong></div>' : ""}
+    
     ${key === "perfumes" ? '<div class="perfume-stock-totals" id="perfume-stock-totals" aria-live="polite"><div><span>Totale valore a costo imponibile</span><strong data-total-cost></strong></div><div><span>Totale valore a vendita IVA inclusa</span><strong data-total-sale></strong></div><small>Valore delle giacenze dei profumi visualizzati</small></div>' : ""}
     ${key === "equipment" ? '<div class="equipment-total" id="equipment-total" role="status"><span>Totale attrezzi per produzione</span><strong></strong><span>IVA esclusa</span></div>' : ""}`;
 }
