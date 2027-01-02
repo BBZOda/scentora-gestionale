@@ -72,6 +72,7 @@ let sortDocumentsByNumber = false;
 let articlePerfumeOrder = null;
 let navOpen = false;
 let notificationTimer;
+let balanceHeaderObserver;
 
 function section() {
   const key = location.hash.slice(1);
@@ -157,7 +158,7 @@ function render() {
       </div>
       </div>
     </aside>
-    <main id="main" tabindex="-1"${current === "balance" ? ' class="fixed-list-page balance-page"' : current === "purchases" ? ' class="fixed-list-page purchases-page"' : ["perfumes","articles"].includes(current) ? ' class="fixed-list-page"' : ""}>
+    <main id="main" tabindex="-1"${current === "balance" ? ' class="balance-page"' : current === "purchases" ? ' class="fixed-list-page purchases-page"' : ["perfumes","articles"].includes(current) ? ' class="fixed-list-page"' : ""}>
       <header class="topbar">
         <button class="icon-button menu-button" data-action="menu" aria-label="Menu principale" aria-expanded="${navOpen}" aria-controls="sidebar">${icon(navOpen ? "close" : "menu")}</button>
         <span class="breadcrumb">Nosed <span aria-hidden="true">/</span> ${sections[current][0]}</span>
@@ -165,12 +166,20 @@ function render() {
       </header>
       <div class="work" id="work">${current === "dashboard" ? dashboard() : current === "archives" ? archives() : current === "analysis" ? analysisPage() : listing(current)}</div>
     </main></div>`;
+  balanceHeaderObserver?.disconnect();
   if (current === "balance") {
-    const heading = root.querySelector(".page-heading");
-    const balance = root.querySelector(".equipment-total");
-    heading.querySelector("h1").parentElement.remove();
-    heading.prepend(balance);
-    heading.classList.add("balance-toolbar");
+    const page = root.querySelector(".balance-page");
+    const bar = page.querySelector(".topbar");
+    const balance = page.querySelector(".equipment-total");
+    const search = page.querySelector(".panel-heading");
+    const updateOffsets = () => {
+      page.style.setProperty("--balance-topbar", bar.getBoundingClientRect().height + "px");
+      page.style.setProperty("--balance-summary", balance.getBoundingClientRect().height + "px");
+      page.style.setProperty("--balance-search", search.getBoundingClientRect().height + "px");
+    };
+    balanceHeaderObserver = new ResizeObserver(updateOffsets);
+    [bar,balance,search].forEach(element => balanceHeaderObserver.observe(element));
+    updateOffsets();
   }
   updateCount();
   if (current === "archives" && !dialog.open) openArchives();
