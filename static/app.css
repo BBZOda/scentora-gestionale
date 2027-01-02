@@ -717,8 +717,38 @@ dialog:has(.ecommerce-order-status) .dialog-heading { flex-wrap: wrap; }
 }
 
 @media screen {
-  .balance-page > .work { grid-template-rows: auto minmax(0, 1fr); }
+  .balance-page > .work { grid-template-rows: none; }
 }
 
 .balance-toolbar { align-items: center; padding-top: 0; }
 .balance-toolbar .equipment-total { margin: 0; }
+
+/* Il titolo scorre; il blocco fisso del Bilancio inizia dal saldo. */
+@media screen {
+  .balance-page { --balance-topbar: 65px; --balance-summary: 70px; --balance-search: 78px; }
+  .balance-page > .topbar { z-index: 12; }
+  .balance-page > .work > .equipment-total {
+    position: sticky;
+    top: var(--balance-topbar);
+    z-index: 10;
+    align-self: start;
+    margin: 0;
+    padding-block: 10px;
+    background: #3d251d;
+  }
+  .balance-page .panel { overflow: visible; }
+  .balance-page .panel-heading {
+    position: sticky;
+    top: calc(var(--balance-topbar) + var(--balance-summary));
+    z-index: 9;
+    background: var(--surface);
+    border-radius: var(--panel-radius) var(--panel-radius) 0 0;
+  }
+  .balance-page #results .table-wrap { overflow: visible; }
+  .balance-page thead th {
+    position: sticky;
+    top: calc(var(--balance-topbar) + var(--balance-summary) + var(--balance-search));
+    z-index: 8;
+    box-shadow: inset 0 -1px var(--line);
+  }
+}
